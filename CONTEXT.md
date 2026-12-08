@@ -228,3 +228,25 @@ git commit -m "feat(middlewares): db session middleware, throttling, consent/adm
 │   │   ├── consent_filter.py  # HasConsentFilter
 │   │   └── admin_filter.py    # IsAdminFilter
 | 4 | Middlewares + фильтры | ✅ | middlewares/*, filters/* | ✅ |
+
+---
+
+## 🗂 Этап 5 — Клавиатуры (✅ завершён)
+
+**Файлы:**
+- `app/keyboards/common.py` — главное меню (Reply), отмена, «Назад» (Inline).
+- `app/keyboards/consent.py` — экран согласия: 2 ссылки + «Принимаю» / «Не принимаю».
+- `app/keyboards/profile.py` — настройки профиля + подтверждение удаления данных.
+- `app/keyboards/diary.py` — меню дневника + отмена.
+- `app/keyboards/tariffs.py` — тарифы + выбор способа оплаты (ЮKassa / Stars).
+- `app/keyboards/admin.py` — меню админ-панели + «Назад».
+
+**Ключевые callback_data (префиксы):**
+- `consent:*` — согласие на ПД
+- `profile:*` — действия профиля
+- `diary:*` — действия дневника
+- `tariff:*` — тарифы
+- `pay:*` — оплата
+- `admin:*` — админка
+
+**Статус:** ✅ завершён. Коммит: `feat(keyboards): all keyboards for menus, profile, diary, tariffs, admin`.
