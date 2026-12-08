@@ -1,0 +1,21 @@
+# === Telegram ===
+aiogram==3.15.0
+
+# === База данных ===
+SQLAlchemy==2.0.36
+asyncpg==0.30.0
+
+# === Конфигурация ===
+pydantic==2.10.3
+pydantic-settings==2.6.1
+python-dotenv==1.0.1
+
+# === HTTP ===
+aiohttp==3.11.10
+
+# === Планировщик ===
+APScheduler==3.11.0
+
+# === FastAPI (webhook ЮKassa) ===
+fastapi==0.115.6
+uvicorn==0.34.0

@@ -1,0 +1,211 @@
+# 🎣 FishMind AI — Контекст проекта
+
+> Файл-«карта» проекта. Обновляется после каждого этапа разработки.
+> Код — в файлах проекта; здесь — решения, структура и статус.
+> Последнее обновление: <дата> | Версия: 1.0
+
+---
+
+## 1. Что это за проект
+
+**FishMind AI** — Telegram-бот с AI-помощником для рыболовов (Россия).
+Единый свободный чат: пользователь пишет текстом или отправляет фото,
+AI-оркестратор сам определяет сценарий и отвечает.
+
+**Ключевые документы (исходники):**
+- `рыбалка тех задание.docx` — основное ТЗ (архитектура, согласие на ПД, платежи, админка).
+- `FishMind_AI_svodny_document.docx` — сводная концепция (AI-сценарии, реклама, тарифы, MVP-план).
+
+---
+
+## 2. Зафиксированные решения (НЕ пересматриваем без причины)
+
+| Вопрос | Решение | Обоснование |
+|---|---|---|
+| AI-провайдер | **GigaChat** (Сбер) | Выбор заказчика |
+| Погодный API | **Open-Meteo** | Бесплатно, без ключа, есть геокодинг |
+| Основной платёж | **ЮKassa** (через внешний сайт + webhook) | По ТЗ — основной канал |
+| Telegram Stars | **Заготовка** (модуль есть, не активирован) | По решению заказчика — «пока не заморачиваемся» |
+| Тариф | **FREE (0 ₽) / PRO (499 ₽ / 30 дней)** | По ТЗ |
+| Бонус первой покупки | **+14 дней** (итого 44) | По ТЗ, поле `first_purchase_bonus_used` |
+| Админка | **Внутри бота**, отдельная панель для `ADMIN_TELEGRAM_IDS` | По решению заказчика |
+| Хостинг | **BotHost** (бот + PostgreSQL) | По ТЗ |
+| Согласие на ПД | **Обязательно**, `REQUIRE_PERSONAL_DATA_CONSENT=True` | По ТЗ, п. 3 |
+| Фото | Храним только `file_id` Telegram, файлы не качаем | Экономия + чистое удаление данных |
+| Инфраструктура | Без Docker / Redis / Kubernetes / Alembic | По ТЗ |
+| Структура | Один Python-проект, модульный монолит | По ТЗ и сводному документу |
+
+---
+
+## 3. Технологический стек
+
+| Компонент | Технология |
+|---|---|
+| Язык | Python 3.12+ |
+| IDE | Visual Studio Code (Windows) |
+| Telegram | aiogram 3.15 |
+| БД | PostgreSQL (BotHost) |
+| ORM | SQLAlchemy 2 (async) |
+| Драйвер | asyncpg |
+| Конфиг | pydantic-settings |
+| HTTP | aiohttp |
+| Планировщик | APScheduler |
+| FastAPI | webhook ЮKassa |
+| AI | GigaChat API (OAuth2) |
+| Погода | Open-Meteo |
+
+---
+
+## 4. Структура проекта (карта файлов)
+fishmind_ai/
+├── .env # секреты локально (в .gitignore)
+├── .env.example # шаблон переменных
+├── .gitignore
+├── CONTEXT.md # ← этот файл
+├── requirements.txt
+├── README.md
+├── run.py # точка входа
+│
+├── app/
+│ ├── config.py # pydantic-settings, все настройки
+│ ├── constants.py # enum-ы, дефолтные тексты, версии документов
+│ │
+│ ├── database/
+│ │ ├── base.py # DeclarativeBase + миксины
+│ │ ├── engine.py # async engine + sessionmaker
+│ │ ├── models.py # ВСЕ модели
+│ │ └── init_db.py # create_all + close
+│ │
+│ ├── middlewares/ # [этап 4]
+│ ├── filters/ # [этап 4]
+│ ├── states/ # [этап 11]
+│ ├── keyboards/ # [этап 5]
+│ ├── handlers/ # [этапы 6-14]
+│ ├── services/ # бизнес-логика
+│ │ ├── ai/ # [этап 8-9]
+│ │ └── payments/ # [этап 13]
+│ ├── utils/
+│ │ ├── logger.py
+│ │ ├── texts.py # [этап 7]
+│ │ └── validators.py # [этап 7]
+│ └── admin/
+│ └── api.py # FastAPI webhook [этап 13]
+│
+├── sql/
+│ └── schema_v1.sql # ручной DDL
+│
+└── storage/ # локальные файлы (не используется для фото)
+
+---
+
+## 5. Статус по этапам
+
+| № | Этап | Статус | Файлы | Коммит |
+|---|------|--------|-------|--------|
+| 1 | Архитектура + requirements + gitignore | ✅ | структура, `requirements.txt`, `.gitignore` | ✅ |
+| 2 | Конфиг, константы, логирование | ✅ | `.env`, `.env.example`, `config.py`, `constants.py`, `utils/logger.py` | ✅ |
+| 3 | База данных: модели + init | ✅ | `database/base.py`, `engine.py`, `models.py`, `init_db.py`, `sql/schema_v1.sql` | ✅ |
+| 4 | Middlewares + фильтры | ⏳ | `middlewares/*`, `filters/*` | — |
+| 5 | Клавиатуры | ⏳ | `keyboards/*` | — |
+| 6 | Согласие на ПД | ⏳ | `consent_service.py`, `start.py`, `consent.py` | — |
+| 7 | Меню, профиль, удаление | ⏳ | `menu.py`, `profile.py`, `user_service.py` | — |
+| 8 | AI-адаптер GigaChat + оркестратор | ⏳ | `services/ai/*` | — |
+| 9 | AI-чат + история | ⏳ | `ai_chat.py`, `history.py`, `history_service.py` | — |
+| 10 | Погода Open-Meteo | ⏳ | `weather_service.py` | — |
+| 11 | Дневник (FSM) | ⏳ | `diary.py`, `diary_service.py`, `states/diary_states.py` | — |
+| 12 | Тарифы, лимиты, подписка | ⏳ | `tariffs.py`, `limits_service.py`, `subscription_service.py` | — |
+| 13 | ЮKassa + Stars (заготовка) + webhook | ⏳ | `payments.py`, `payments/*`, `admin/api.py` | — |
+| 14 | Админ-панель, реклама, `run.py` | ⏳ | `admin.py`, `advertising_service.py`, `run.py` | — |
+
+---
+
+## 6. Схема БД (ключевые таблицы)
+
+| Таблица | Назначение |
+|---|---|
+| `users` | Пользователи Telegram |
+| `user_profiles` | Регион, опыт, предпочтения |
+| `user_consents` | История согласий (accepted/rejected/revoked) — **не перезаписывается** |
+| `subscriptions` | Тариф, срок, `first_purchase_bonus_used` |
+| `payments` | Платежи (ЮKassa / Stars), `external_id` |
+| `ai_usage` | Учёт каждого AI-запроса |
+| `ai_conversations` / `ai_messages` | Диалоги и сообщения |
+| `fishing_sessions` / `catches` | Дневник рыбалки |
+| `fish_species` | Справочник рыб |
+| `advertisers` / `ad_campaigns` / `ad_clicks` | Реклама (вариант А) |
+| `prompt_templates` / `settings` | Промпты и настройки для админки |
+
+Полный DDL — в `sql/schema_v1.sql`.
+
+---
+
+## 7. Переменные окружения (ключевые)
+
+Задаются в `.env` локально и **в панели BotHost** в продакшене:
+
+- `BOT_TOKEN`, `ADMIN_TELEGRAM_IDS`
+- `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` (или `DB_URL`)
+- `REQUIRE_PERSONAL_DATA_CONSENT`, `PRIVACY_POLICY_URL`, `PERSONAL_DATA_CONSENT_URL`, версии
+- `GIGACHAT_CLIENT_ID`, `GIGACHAT_CLIENT_SECRET`, `GIGACHAT_MODEL_TEXT`, `GIGACHAT_MODEL_VISION`
+- `PRO_PRICE_RUB=499`, `PRO_DURATION_DAYS=30`, `FIRST_PURCHASE_BONUS_DAYS=14`
+- Лимиты FREE/PRO
+- `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY`, `YOOKASSA_RETURN_URL`, `YOOKASSA_WEBHOOK_SECRET`
+- `STARS_PRICE_PRO` (заготовка)
+- `LOG_LEVEL`
+
+Полный список — в `.env.example`.
+
+---
+
+## 8. Известные ограничения / TODO
+
+- [ ] Telegram Stars — только заготовка, не активирован.
+- [ ] PREMIUM — задел в `PlanType`, не используется.
+- [ ] Реклама — только вариант А (управляемая ссылка); B/C — в будущем.
+- [ ] Геокодинг Open-Meteo — базовый; для сложных водоёмов нужен уточняющий вопрос.
+- [ ] APScheduler — «мягкие» задачи, не критичные (BotHost shared).
+- [ ] Alembic не используется (по ТЗ); при изменении схемы — `sql/schema_v*.sql` вручную.
+
+---
+
+## 9. Как обновлять этот файл
+
+После каждого этапа:
+1. Отметить этап ✅ в таблице раздела 5.
+2. Добавить/уточнить решения в разделе 2 (если появились новые).
+3. Обновить карту файлов (раздел 4), если добавились новые.
+4. Добавить пункты в «Известные ограничения» (раздел 8), если появились.
+5. Обновить дату в шапке.
+
+---
+
+## 10. Полезные команды
+
+```powershell
+# Активировать venv (Windows)
+.\.venv\Scripts\Activate.ps1
+
+# Установить зависимости
+pip install -r requirements.txt
+
+# Запустить бота (после этапа 14)
+python run.py
+
+# Проверить синтаксис всех файлов
+python -m compileall app
+
+---
+
+## 🔄 Дальнейший рабочий процесс
+
+После **каждого** этапа я буду выдавать:
+
+1. **Полный код новых файлов** (как раньше).
+2. **Блок обновления `CONTEXT.md`** — что именно добавить/изменить (в виде diff-фрагментов, чтобы вы быстро вставили).
+3. **Команду для коммита** (git add/commit) — с осмысленным сообщением.
+
+Пример для этапа 4:
+
+```powershell
+git add app/middlewares/ app/filters/ CONTEXT.md
+git commit -m "feat(middlewares): db session middleware, throttling, consent/admin filters"
