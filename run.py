@@ -1,8 +1,5 @@
 """
 Точка входа FishMind AI.
-Запускает бота, инициализирует БД, подключает middlewares и роутеры.
-
-По мере прохождения этапов список подключаемых роутеров будет расти.
 """
 from __future__ import annotations
 
@@ -27,33 +24,33 @@ logger = logging.getLogger(__name__)
 async def main() -> None:
     setup_logging()
 
-    # 1. БД
     logger.info("Initializing database...")
     await init_db()
 
-    # 2. Бот и диспетчер
     bot = Bot(
         token=settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()
 
-    # 3. Middlewares (порядок важен)
     dp.update.outer_middleware(ThrottlingMiddleware(rate_limit=0.7))
     dp.update.outer_middleware(DbSessionMiddleware())
 
-    # 4. Роутеры (подключаем по мере готовности этапов)
-    from app.handlers import start as start_router_mod
-    from app.handlers import consent as consent_router_mod
+    # Роутеры (порядок: start -> consent -> menu -> profile)
+    from app.handlers import start as start_mod
+    from app.handlers import consent as consent_mod
+    from app.handlers import menu as menu_mod
+    from app.handlers import profile as profile_mod
 
-    dp.include_router(start_router_mod.router)
-    dp.include_router(consent_router_mod.router)
+    dp.include_router(start_mod.router)
+    dp.include_router(consent_mod.router)
+    dp.include_router(menu_mod.router)
+    dp.include_router(profile_mod.router)
 
-    # TODO (этап 7+): menu, profile, ai_chat, diary, history, support, tariffs, payments, admin
+    # TODO (этап 8+): ai_chat, diary, history, support, tariffs, payments, admin
 
     logger.info("Bot starting...")
     try:
-        # Удаляем вебхук, если был, и запускаем polling
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:

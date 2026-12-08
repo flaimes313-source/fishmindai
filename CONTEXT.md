@@ -267,3 +267,27 @@ git commit -m "feat(middlewares): db session middleware, throttling, consent/adm
 - При «Не принимаю» — запись `rejected`, функции заблокированы (фильтр `HasConsentFilter` из этапа 4).
 
 **Статус:** ✅ завершён. Коммит: `feat(consent): personal data consent flow (accepted/rejected/revoked)`.
+
+---
+
+## 📝 Памятка: ссылки на документы ПД
+
+**Где задаются:**
+- Локально — `.env`: `PRIVACY_POLICY_URL`, `PERSONAL_DATA_CONSENT_URL`, `PRIVACY_POLICY_VERSION`, `PERSONAL_DATA_CONSENT_VERSION`.
+- Продакшен — панель BotHost → Environment (те же ключи).
+
+**Где используются:**
+- `app/keyboards/consent.py` — кнопки-ссылки на документы.
+- `app/services/consent_service.py` — фиксирует URL и версию в момент принятия (ТЗ п. 3.5).
+
+**Отключение согласия:**
+- `REQUIRE_PERSONAL_DATA_CONSENT=False` в `.env` / BotHost.
+- Технически экран согласия скрывается, но юридическая обязанность оператора ПД сохраняется (ТЗ п. 3.4).
+
+---
+
+## 🔄 Правка этапа 7 — `menu.py` (полный)
+
+**Правило с этого момента:** при любом изменении файла выдаётся его полный код (без «замените функцию»).
+
+**`app/handlers/menu.py`** — все хендлеры принимают `session: AsyncSession` из middleware. `menu_profile` делегирует в `app.handlers.profile.show_profile(message, session=session)`. Кнопки дневника/истории/тарифов — заглушки.
