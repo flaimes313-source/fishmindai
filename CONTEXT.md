@@ -250,3 +250,20 @@ git commit -m "feat(middlewares): db session middleware, throttling, consent/adm
 - `admin:*` — админка
 
 **Статус:** ✅ завершён. Коммит: `feat(keyboards): all keyboards for menus, profile, diary, tariffs, admin`.
+
+---
+
+## 🗂 Этап 6 — Согласие на обработку ПД (✅ завершён)
+
+**Файлы:**
+- `app/services/consent_service.py` — история согласий (accepted/rejected/revoked), проверка активного согласия, создание user+profile+subscription.
+- `app/handlers/start.py` — `/start`: если требуется согласие и его нет — экран согласия; иначе — главное меню.
+- `app/handlers/consent.py` — обработка кнопок «Принимаю» / «Не принимаю».
+
+**Логика:**
+- Каждое событие — **новый ряд** в `user_consents` (без перезаписи).
+- Фиксируются: `consent_version`, `policy_version`, `consent_url`, `policy_url`, `created_at`.
+- `REQUIRE_PERSONAL_DATA_CONSENT=False` → экран согласия не показывается (ТЗ п. 3.4).
+- При «Не принимаю» — запись `rejected`, функции заблокированы (фильтр `HasConsentFilter` из этапа 4).
+
+**Статус:** ✅ завершён. Коммит: `feat(consent): personal data consent flow (accepted/rejected/revoked)`.
