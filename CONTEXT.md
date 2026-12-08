@@ -209,3 +209,22 @@ python -m compileall app
 ```powershell
 git add app/middlewares/ app/filters/ CONTEXT.md
 git commit -m "feat(middlewares): db session middleware, throttling, consent/admin filters"
+### БД BotHost (актуальные параметры)
+- Хост: node1.pghost.ru
+- Порт: 16410
+- БД: bothost_db_62d5b402807e
+- Пользователь: bothost_db_62d5b402807e
+- Пароль хранится ТОЛЬКО в .env (локально) и в панели BotHost (продакшен).
+- В коде используется 5 переменных: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME.
+- Альтернатива — DB_URL с префиксом postgresql+asyncpg:// (поддержано в config.py).
+
+### Безопасность
+- .env добавлен в .gitignore, в репозиторий не попадает.
+- На BotHost переменные задаются в панели Environment (галочка Secret для пароля).
+│   ├── middlewares/
+│   │   ├── db_middleware.py   # AsyncSession в data["session"]
+│   │   └── throttling.py      # антифлуд (in-memory)
+│   ├── filters/
+│   │   ├── consent_filter.py  # HasConsentFilter
+│   │   └── admin_filter.py    # IsAdminFilter
+| 4 | Middlewares + фильтры | ✅ | middlewares/*, filters/* | ✅ |
