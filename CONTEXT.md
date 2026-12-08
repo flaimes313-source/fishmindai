@@ -310,3 +310,25 @@ git commit -m "feat(middlewares): db session middleware, throttling, consent/adm
 **Переменные `.env` / BotHost:** `GIGACHAT_CLIENT_ID`, `GIGACHAT_CLIENT_SECRET`, `GIGACHAT_MODEL_TEXT`, `GIGACHAT_MODEL_VISION`, `GIGACHAT_TOKEN_TTL`.
 
 **Статус:** ✅ завершён (сервисный слой; подключение к Telegram — этап 9).
+
+---
+
+## 🗂 Этап 9 — AI-чат, история (✅ завершён)
+
+**Файлы:**
+- `app/services/history_service.py` — `get_or_create_active_conversation`, `add_message`, `list_conversations`, `get_conversation`, `get_recent_messages`, `delete_conversation`.
+- `app/services/ai/limits.py` — упрощённая проверка лимитов на этапе 9: `check_limit`, `record_usage`, `get_user_plan`, `get_today_ai_count`, `get_daily_limit`. **Полный `limits_service` — этап 12.**
+- `app/handlers/ai_chat.py` — `handle_text` (любой текст) + `handle_photo` (фото). Проверка лимита → сохранение user-сообщения → оркестратор → сохранение assistant-сообщения → `ai_usage`.
+- `app/handlers/history.py` — список диалогов, просмотр, удаление, «Продолжить диалог».
+- `run.py` — обновлён: подключены `history` и `ai_chat`.
+
+**Ключевые правила:**
+- `ai_chat` подключается **последним** (иначе перехватит кнопки меню).
+- `handle_text` пропускает сообщения-кнопки главного меню (через `_is_main_menu_button`).
+- Контекст LLM: последние 8 сообщений текста / 6 для фото.
+- Лимит проверяется **до** запроса к AI; при ошибке провайдера запись `success=False` — не списывается как успешный (ТЗ п. 8.5).
+- Ответ обрезается до 4000 символов (лимит Telegram).
+
+**Заглушки:** лимиты FREE/PRO используются из `settings` (этап 12 сделает их изменяемыми через админку).
+
+**Статус:** ✅ завершён.
