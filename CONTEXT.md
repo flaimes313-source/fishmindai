@@ -291,3 +291,22 @@ git commit -m "feat(middlewares): db session middleware, throttling, consent/adm
 **Правило с этого момента:** при любом изменении файла выдаётся его полный код (без «замените функцию»).
 
 **`app/handlers/menu.py`** — все хендлеры принимают `session: AsyncSession` из middleware. `menu_profile` делегирует в `app.handlers.profile.show_profile(message, session=session)`. Кнопки дневника/истории/тарифов — заглушки.
+
+---
+
+## 🗂 Этап 8 — AI: адаптер GigaChat, оркестратор, сценарии (✅ завершён)
+
+**Файлы:**
+- `app/services/ai/prompts.py` — базовый системный промпт + промпты по сценариям (`fishing_expert`, `tackle_expert`, `shopping_expert`, `photo_expert`, `education_expert`, `product_comparison`, `general`). Жёсткие ограничения достоверности (ТЗ п. 6.3, сводный документ раздел 4).
+- `app/services/ai/scenarios.py` — `detect_scenario(text, has_photo)` по ключевым словам, приоритет: photo > comparison > shopping > tackle > education > fishing > general.
+- `app/services/ai/adapter.py` — `GigaChatAdapter`: OAuth2 (`/oauth`), кэш токена в памяти (без Redis), `/chat/completions`, текст + изображение (base64), повтор при 401. Синглтон `adapter`.
+- `app/services/ai/orchestrator.py` — `process_text(...)` и `process_photo(...)`: определяют сценарий, собирают системный промпт + контекст профиля, вызывают адаптер, возвращают `(scenario, answer)`.
+
+**Ошибки:**
+- `AIAdapterError` — сеть/авторизация/парсинг.
+- `OrchestratorError` — обёртка для хендлеров.
+
+**Зависимости:** `aiohttp` (уже в `requirements.txt`).
+**Переменные `.env` / BotHost:** `GIGACHAT_CLIENT_ID`, `GIGACHAT_CLIENT_SECRET`, `GIGACHAT_MODEL_TEXT`, `GIGACHAT_MODEL_VISION`, `GIGACHAT_TOKEN_TTL`.
+
+**Статус:** ✅ завершён (сервисный слой; подключение к Telegram — этап 9).
