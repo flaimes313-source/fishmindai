@@ -368,3 +368,22 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 - `app/services/ai/adapter.py` — `_fetch_token`: приоритет Authorization Key, fallback BasicAuth. SSL-контекст `certs/russian_ca.crt`.
 
 **Логи при успехе:** `GigaChat token refreshed, TTL=...`.
+
+---
+
+## 🗂 Этап 10 — Погодный сервис Open-Meteo (✅ завершён)
+
+**Файлы:**
+- `app/services/weather_service.py` — геокодинг (`geocode`), прогноз (`get_forecast`), кэш в памяти (TTL из `WEATHER_CACHE_TTL`), форматирование для AI (`format_forecast_for_ai`), обёртка `get_weather_for_request(city, date)`. Классы `GeoLocation`, `WeatherForecast`, `WeatherError`.
+- `app/services/ai/orchestrator.py` — обновлён: для `fishing_expert` извлекает дату (`_extract_date`: сегодня/завтра/послезавтра, YYYY-MM-DD, DD.MM(.YYYY)) и место (`_extract_location`: после предлогов «под/в/на/около», fallback — регион профиля), запрашивает погоду, вставляет блок в системный промпт.
+- Если погода недоступна — в промпт добавляется инструкция «честно скажи, не выдумывай».
+
+**Переменные `.env` / BotHost:**
+- `WEATHER_FORECAST_URL`, `WEATHER_GEOCODE_URL`, `WEATHER_CACHE_TTL` (уже есть в `.env.example`).
+
+**Логика (ТЗ п. 7):**
+- Погодные данные получаются **до** AI; AI не выдумывает погоду.
+- Для `fishing_expert` без даты/места — AI уточняет у пользователя.
+- Кэш в памяти (без Redis).
+
+**Статус:** ✅ завершён.
