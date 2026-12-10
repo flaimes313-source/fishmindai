@@ -42,6 +42,7 @@ async def main() -> None:
     from app.handlers import menu as menu_mod
     from app.handlers import profile as profile_mod
     from app.handlers import history as history_mod
+    from app.handlers import admin as admin_mod
     from app.handlers import ai_chat as ai_chat_mod
 
     dp.include_router(start_mod.router)
@@ -49,9 +50,8 @@ async def main() -> None:
     dp.include_router(menu_mod.router)
     dp.include_router(profile_mod.router)
     dp.include_router(history_mod.router)
+    dp.include_router(admin_mod.router)    # Админка (только для админов)
     dp.include_router(ai_chat_mod.router)  # ВАЖНО: последним
-
-    # TODO (этап 10+): diary, support, tariffs, payments, admin
 
     logger.info("Bot starting...")
     try:
