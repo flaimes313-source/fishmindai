@@ -69,26 +69,20 @@ def _cache_set(key: str, value: object) -> None:
 
 # ---------- Нормализация названий ----------
 def _build_candidates(city: str) -> list[str]:
-    """
-    Строит список вариантов названия для геокодинга:
-    исходный, без падежных окончаний, с заменой дефис/пробел.
-    """
+    """Строит список вариантов названия для геокодинга."""
     city = city.strip()
     candidates: list[str] = [city]
 
-    # Убираем типичные падежные окончания
     suffixes = ("ом", "ем", "ой", "ей", "а", "я", "е", "у", "ю", "и", "ы")
     for suffix in suffixes:
         if city.endswith(suffix) and len(city) > len(suffix) + 2:
             candidates.append(city[: -len(suffix)])
 
-    # Дефис ↔ пробел
     if "-" in city:
         candidates.append(city.replace("-", " "))
     if " " in city:
         candidates.append(city.replace(" ", "-"))
 
-    # Убираем дубли, сохраняя порядок
     seen: set[str] = set()
     result: list[str] = []
     for c in candidates:
@@ -101,37 +95,26 @@ def _build_candidates(city: str) -> list[str]:
 
 # ---------- Геокодинг ----------
 async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
-    """
-    Ищет координаты по названию.
-    Пробует несколько вариантов написания (падежи, дефисы).
-    """
+    """Ищет координаты по названию, пробуя разные варианты."""
     for cand in _build_candidates(city):
         key = f"geo:{cand.lower()}:{count}"
         cached = _cache_get(key)
         if cached is not None:
             return cached  # type: ignore[return-value]
 
-        params = {
-            "name": cand,
-            "count": count,
-            "language": "ru",
-            "format": "json",
-        }
+        params = {"name": cand, "count": count, "language": "ru", "format": "json"}
         timeout = aiohttp.ClientTimeout(total=10)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             try:
                 async with session.get(settings.weather_geocode_url, params=params) as resp:
                     if resp.status != 200:
-                        logger.debug("Geocode HTTP %s for %s", resp.status, cand)
                         continue
                     data = await resp.json()
-            except aiohttp.ClientError as e:
-                logger.warning("Geocode network error for %s: %s", cand, e)
+            except aiohttp.ClientError:
                 continue
 
         results = data.get("results") or []
         if not results:
-            logger.debug("Geocode: no results for %s", cand)
             continue
 
         r = results[0]
@@ -162,14 +145,9 @@ async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherFore
         "latitude": location.latitude,
         "longitude": location.longitude,
         "daily": ",".join([
-            "temperature_2m_max",
-            "temperature_2m_min",
-            "wind_speed_10m_max",
-            "wind_direction_10m_dominant",
-            "pressure_msl_mean",
-            "precipitation_sum",
-            "cloud_cover_mean",
-            "weather_code",
+            "temperature_2m_max", "temperature_2m_min", "wind_speed_10m_max",
+            "wind_direction_10m_dominant", "pressure_msl_mean",
+            "precipitation_sum", "cloud_cover_mean", "weather_code",
         ]),
         "timezone": "auto",
         "start_date": date,
@@ -180,16 +158,13 @@ async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherFore
         try:
             async with session.get(settings.weather_forecast_url, params=params) as resp:
                 if resp.status != 200:
-                    logger.warning("Forecast failed: %s", resp.status)
                     return None
                 data = await resp.json()
-        except aiohttp.ClientError as e:
-            logger.warning("Forecast network error: %s", e)
+        except aiohttp.ClientError:
             return None
 
     daily = data.get("daily") or {}
     if not daily or not daily.get("time"):
-        logger.warning("Forecast: no daily data for %s on %s", location.name, date)
         return None
 
     def _first(key_name: str):
@@ -199,8 +174,7 @@ async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherFore
         return None
 
     forecast = WeatherForecast(
-        location=location,
-        date=date,
+        location=location, date=date,
         temperature_max=_first("temperature_2m_max"),
         temperature_min=_first("temperature_2m_min"),
         wind_speed_max=_first("wind_speed_10m_max"),
@@ -218,31 +192,15 @@ async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherFore
 
 # ---------- Форматирование для AI ----------
 def weather_code_to_text(code: Optional[int]) -> str:
-    """Расшифровка WMO weather code (Open-Meteo)."""
     if code is None:
         return "нет данных"
     mapping = {
-        0: "ясно",
-        1: "преимущественно ясно",
-        2: "переменная облачность",
-        3: "пасмурно",
-        45: "туман",
-        48: "изморозь",
-        51: "слабая морось",
-        53: "морось",
-        55: "сильная морось",
-        61: "слабый дождь",
-        63: "дождь",
-        65: "сильный дождь",
-        71: "слабый снег",
-        73: "снег",
-        75: "сильный снег",
-        80: "слабые ливни",
-        81: "ливни",
-        82: "сильные ливни",
-        95: "гроза",
-        96: "гроза с градом",
-        99: "сильная гроза с градом",
+        0: "ясно", 1: "преимущественно ясно", 2: "переменная облачность", 3: "пасмурно",
+        45: "туман", 48: "изморозь", 51: "слабая морось", 53: "морось", 55: "сильная морось",
+        61: "слабый дождь", 63: "дождь", 65: "сильный дождь",
+        71: "слабый снег", 73: "снег", 75: "сильный снег",
+        80: "слабые ливни", 81: "ливни", 82: "сильные ливни",
+        95: "гроза", 96: "гроза с градом", 99: "сильная гроза с градом",
     }
     return mapping.get(code, f"код {code}")
 
@@ -256,7 +214,6 @@ def wind_direction_to_text(deg: Optional[int]) -> str:
 
 
 def format_forecast_for_ai(fc: WeatherForecast) -> str:
-    """Формирует текстовый блок с погодой для вставки в промпт."""
     loc = fc.location
     return (
         f"Погода в локации: {loc.name}"
@@ -270,11 +227,3 @@ def format_forecast_for_ai(fc: WeatherForecast) -> str:
         f"Облачность: {fc.cloud_cover}%\n"
         f"Описание: {weather_code_to_text(fc.weather_code)}\n"
     )
-
-
-async def get_weather_for_request(city: str, date: str) -> Optional[WeatherForecast]:
-    """Удобная обёртка: геокодинг + прогноз."""
-    loc = await geocode(city)
-    if loc is None:
-        return None
-    return await get_forecast(loc, date)
