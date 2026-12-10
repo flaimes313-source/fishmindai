@@ -410,3 +410,45 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 - `###`, `**`, `*` больше не отображаются как текст.
 
 **Требуется:** файл `app/utils/markdown.py` (создан ранее).
+
+---
+
+## 🗂 Этап 14 (часть 1) — Админ-панель и белый список PRO (✅ завершён)
+
+**Возможности:**
+- Админ-панель доступна по команде `/admin` (только для ID из `ADMIN_TELEGRAM_IDS`).
+- Раздел «Пользователи (PRO)» — просмотр списка текущих PRO.
+- Добавление PRO по Telegram ID на 30 дней (кнопка «➕ Добавить PRO по ID»).
+- Снятие PRO по Telegram ID (кнопка «➖ Убрать PRO по ID»).
+
+**Логика:**
+- `grant_pro_by_telegram_id(session, tg_id, days=30)` — выдает PRO, продлевает, если уже был.
+- `revoke_pro_by_telegram_id(session, tg_id)` — переводит на FREE.
+- `get_all_pro_users(session)` — список активных PRO.
+
+**Файлы:**
+- `app/handlers/admin.py` — роутер с FSM для добавления/удаления по ID.
+- `app/keyboards/admin.py` — клавиатуры админки.
+- `app/services/user_service.py` — функции `grant_pro...`, `revoke_pro...`.
+- `run.py` — подключен `admin_mod.router`.
+
+**Особенность:** пользователь должен хотя бы раз нажать `/start` (создать запись в БД), чтобы ему можно было выдать PRO.
+
+---
+
+## 🔄 Правка — полные файлы `config.py` и `user_service.py`
+
+**`app/config.py`:**
+- Добавлен `gigachat_scope` (default `GIGACHAT_API_PERS`) — на будущее для B2B/CORP.
+- Структура не менялась, добавлено поле `gigachat_auth_key` (уже было).
+
+**`app/services/user_service.py`:**
+- Добавлен блок «УПРАВЛЕНИЕ PRO (БЕЛЫЙ СПИСОК ДЛЯ АДМИНА)»:
+  - `grant_pro_by_telegram_id(session, telegram_id, days=30)` — выдаёт/продлевает PRO.
+  - `revoke_pro_by_telegram_id(session, telegram_id)` — переводит на FREE.
+  - `get_all_pro_users(session)` — список активных PRO (только не истёкшие, не deleted).
+- Всё остальное (профиль, редактирование, `delete_all_user_data`) — без изменений.
+
+**Логика продления:** если `expires_at > now` — прибавляем дни к текущей дате; иначе — от сегодня.
+
+**Логи:** `grant_pro: telegram_id=... expires_at=...`, `revoke_pro: ... switched to FREE`.
