@@ -3,13 +3,14 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 def admin_menu_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text="👥 Пользователи (PRO)", callback_data="admin:users")
+    builder.button(text="👥 Белый список (PRO)", callback_data="admin:whitelist")
+    builder.button(text="👤 Все пользователи", callback_data="admin:users")
     builder.button(text="📊 Статистика", callback_data="admin:stats")
     builder.button(text="❌ Закрыть", callback_data="admin:close")
-    builder.adjust(2, 1)
+    builder.adjust(1, 1, 1, 1)
     return builder.as_markup()
 
-def admin_users_menu_kb() -> InlineKeyboardMarkup:
+def admin_whitelist_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="➕ Добавить PRO по ID", callback_data="admin:add_pro")
     builder.button(text="➖ Убрать PRO по ID", callback_data="admin:revoke_pro")

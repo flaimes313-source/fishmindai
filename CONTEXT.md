@@ -452,3 +452,25 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 **Логика продления:** если `expires_at > now` — прибавляем дни к текущей дате; иначе — от сегодня.
 
 **Логи:** `grant_pro: telegram_id=... expires_at=...`, `revoke_pro: ... switched to FREE`.
+
+---
+
+## 🗂 Этап 14 — Полноценная админ-панель (✅)
+
+**Изменения:**
+1. **Бессрочный PRO:** `grant_pro_by_telegram_id` теперь ставит `expires_at = None`. `revoke_pro_by_telegram_id` переводит на FREE.
+2. **Все пользователи:** `get_all_users()` возвращает последних 20 (с флагом `is_blocked`).
+3. **Статистика:** `get_global_stats()` (всего юзеров, PRO, запросов, запросов за сегодня).
+4. **Статистика по юзеру:** `get_user_stats()` (кол-во запросов, успешных, слов, последние 5 запросов).
+5. **Модель User:** добавлено поле `is_blocked` (для отслеживания блокировки).
+
+**Новые кнопки в админке:**
+- 👥 Белый список (PRO) — просмотр, добавление, снятие.
+- 👤 Все пользователи — список последних 20.
+- 📊 Статистика — общие цифры.
+
+**Файлы:**
+- `app/database/models.py` — добавлено `User.is_blocked`.
+- `app/services/user_service.py` — бессрочный PRO, `get_all_users`, `get_user_stats`, `get_global_stats`.
+- `app/keyboards/admin.py` — новые кнопки.
+- `app/handlers/admin.py` — полная логика.
