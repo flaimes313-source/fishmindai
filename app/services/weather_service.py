@@ -3,7 +3,7 @@
 - Геокодинг: geocoding-api.open-meteo.com/v1/search
 - Прогноз: api.open-meteo.com/v1/forecast
 - Кэш в памяти (без Redis, по ТЗ), TTL из настроек.
-- Отдельный адаптер — легко заменить провайдера.
+- Нормализация падежей для геокодинга.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class GeoLocation:
     latitude: float
     longitude: float
     country: Optional[str] = None
-    admin1: Optional[str] = None  # регион/область
+    admin1: Optional[str] = None
 
 
 @dataclass
@@ -67,57 +67,92 @@ def _cache_set(key: str, value: object) -> None:
     _CACHE[key] = (time.time(), value)
 
 
+# ---------- Нормализация названий ----------
+def _build_candidates(city: str) -> list[str]:
+    """
+    Строит список вариантов названия для геокодинга:
+    исходный, без падежных окончаний, с заменой дефис/пробел.
+    """
+    city = city.strip()
+    candidates: list[str] = [city]
+
+    # Убираем типичные падежные окончания
+    suffixes = ("ом", "ем", "ой", "ей", "а", "я", "е", "у", "ю", "и", "ы")
+    for suffix in suffixes:
+        if city.endswith(suffix) and len(city) > len(suffix) + 2:
+            candidates.append(city[: -len(suffix)])
+
+    # Дефис ↔ пробел
+    if "-" in city:
+        candidates.append(city.replace("-", " "))
+    if " " in city:
+        candidates.append(city.replace(" ", "-"))
+
+    # Убираем дубли, сохраняя порядок
+    seen: set[str] = set()
+    result: list[str] = []
+    for c in candidates:
+        key = c.lower()
+        if key not in seen:
+            seen.add(key)
+            result.append(c)
+    return result
+
+
 # ---------- Геокодинг ----------
 async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
     """
-    Ищет координаты по названию населённого пункта.
-    Возвращает GeoLocation или None.
+    Ищет координаты по названию.
+    Пробует несколько вариантов написания (падежи, дефисы).
     """
-    key = f"geo:{city.lower()}:{count}"
-    cached = _cache_get(key)
-    if cached is not None:
-        return cached  # type: ignore[return-value]
+    for cand in _build_candidates(city):
+        key = f"geo:{cand.lower()}:{count}"
+        cached = _cache_get(key)
+        if cached is not None:
+            return cached  # type: ignore[return-value]
 
-    params = {
-        "name": city,
-        "count": count,
-        "language": "ru",
-        "format": "json",
-    }
-    timeout = aiohttp.ClientTimeout(total=10)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        try:
-            async with session.get(settings.weather_geocode_url, params=params) as resp:
-                if resp.status != 200:
-                    logger.warning("Geocode failed: %s", resp.status)
-                    return None
-                data = await resp.json()
-        except aiohttp.ClientError as e:
-            logger.warning("Geocode network error: %s", e)
-            return None
+        params = {
+            "name": cand,
+            "count": count,
+            "language": "ru",
+            "format": "json",
+        }
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            try:
+                async with session.get(settings.weather_geocode_url, params=params) as resp:
+                    if resp.status != 200:
+                        logger.debug("Geocode HTTP %s for %s", resp.status, cand)
+                        continue
+                    data = await resp.json()
+            except aiohttp.ClientError as e:
+                logger.warning("Geocode network error for %s: %s", cand, e)
+                continue
 
-    results = data.get("results") or []
-    if not results:
-        return None
+        results = data.get("results") or []
+        if not results:
+            logger.debug("Geocode: no results for %s", cand)
+            continue
 
-    r = results[0]
-    loc = GeoLocation(
-        name=r.get("name", city),
-        latitude=float(r["latitude"]),
-        longitude=float(r["longitude"]),
-        country=r.get("country"),
-        admin1=r.get("admin1"),
-    )
-    _cache_set(key, loc)
-    return loc
+        r = results[0]
+        loc = GeoLocation(
+            name=r.get("name", cand),
+            latitude=float(r["latitude"]),
+            longitude=float(r["longitude"]),
+            country=r.get("country"),
+            admin1=r.get("admin1"),
+        )
+        _cache_set(key, loc)
+        logger.info("Geocode OK: %s -> %s (%s)", city, loc.name, loc.admin1)
+        return loc
+
+    logger.info("Geocode: city not found: %s", city)
+    return None
 
 
 # ---------- Прогноз ----------
 async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherForecast]:
-    """
-    Получает прогноз на дату (YYYY-MM-DD) для координат.
-    Использует daily-параметры Open-Meteo.
-    """
+    """Получает прогноз на дату (YYYY-MM-DD) для координат."""
     key = f"fc:{location.latitude:.4f}:{location.longitude:.4f}:{date}"
     cached = _cache_get(key)
     if cached is not None:
@@ -154,6 +189,7 @@ async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherFore
 
     daily = data.get("daily") or {}
     if not daily or not daily.get("time"):
+        logger.warning("Forecast: no daily data for %s on %s", location.name, date)
         return None
 
     def _first(key_name: str):
@@ -176,10 +212,11 @@ async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherFore
         raw=data,
     )
     _cache_set(key, forecast)
+    logger.info("Forecast OK: %s on %s", location.name, date)
     return forecast
 
 
-# ---------- Сборка текстового блока для AI ----------
+# ---------- Форматирование для AI ----------
 def weather_code_to_text(code: Optional[int]) -> str:
     """Расшифровка WMO weather code (Open-Meteo)."""
     if code is None:
@@ -235,15 +272,9 @@ def format_forecast_for_ai(fc: WeatherForecast) -> str:
     )
 
 
-async def get_weather_for_request(
-    city: str, date: str
-) -> Optional[WeatherForecast]:
-    """
-    Удобная обёртка: геокодинг + прогноз.
-    Возвращает None, если данные не получены.
-    """
+async def get_weather_for_request(city: str, date: str) -> Optional[WeatherForecast]:
+    """Удобная обёртка: геокодинг + прогноз."""
     loc = await geocode(city)
     if loc is None:
-        logger.info("Weather: city not found: %s", city)
         return None
     return await get_forecast(loc, date)

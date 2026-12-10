@@ -3,6 +3,7 @@
 - Проверка лимита.
 - Сохранение пользовательского сообщения.
 - Запрос к оркестратору.
+- Конвертация Markdown → HTML.
 - Сохранение ответа.
 - Учёт в ai_usage.
 """
@@ -15,7 +16,6 @@ from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import AIRequestKind, TEXTS
-from app.keyboards.common import main_menu_kb
 from app.services.ai.limits import check_limit, record_usage
 from app.services.ai.orchestrator import OrchestratorError, process_photo, process_text
 from app.services.history_service import (
@@ -24,6 +24,7 @@ from app.services.history_service import (
     get_recent_messages,
 )
 from app.services.user_service import get_profile, get_user
+from app.utils.markdown import markdown_to_html
 
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,6 @@ async def handle_photo(message: Message, session: AsyncSession) -> None:
         return
 
     caption = message.caption or ""
-    # Скачиваем фото (маленькое — file_id достаточен, но GigaChat нужны байты)
     try:
         photo = message.photo[-1]
         file = await message.bot.download(photo, destination=None)
@@ -77,7 +77,6 @@ async def handle_photo(message: Message, session: AsyncSession) -> None:
     conv = await get_or_create_active_conversation(session, db_user.id, title=caption[:60] or "Фото")
     await add_message(session, conv.id, "user", caption or "[фото]", file_id=photo.file_id)
 
-    # Контекст: последние 6 сообщений
     history_msgs = await get_recent_messages(session, conv.id, limit=6)
     history = [
         {"role": m.role, "content": m.content}
@@ -102,7 +101,8 @@ async def handle_photo(message: Message, session: AsyncSession) -> None:
     await add_message(session, conv.id, "assistant", answer)
     await record_usage(session, db_user.id, AIRequestKind.PHOTO.value, scenario=scenario, success=True)
 
-    await message.answer(answer[:4000])
+    safe_answer = markdown_to_html(answer)[:4000]
+    await message.answer(safe_answer)
 
 
 @router.message(F.text & ~F.text.startswith("/"))
@@ -116,7 +116,6 @@ async def handle_text(message: Message, session: AsyncSession) -> None:
     if not text:
         return
     if _is_main_menu_button(text):
-        # Это кнопка меню — её обработают другие роутеры
         return
 
     db_user = await get_user(session, user.id)
@@ -154,4 +153,5 @@ async def handle_text(message: Message, session: AsyncSession) -> None:
     await add_message(session, conv.id, "assistant", answer)
     await record_usage(session, db_user.id, AIRequestKind.TEXT.value, scenario=scenario, success=True)
 
-    await message.answer(answer[:4000])
+    safe_answer = markdown_to_html(answer)[:4000]
+    await message.answer(safe_answer)

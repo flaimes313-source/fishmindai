@@ -4,9 +4,8 @@
 собирает контекст (профиль + погода для fishing_expert),
 вызывает GigaChat, возвращает ответ.
 
-ВАЖНО: погода запрашивается ТОЛЬКО если место подтверждено геокодингом.
-Если место не найдено или дата не указана — модель обязана уточнить у пользователя,
-а не выдумывать прогноз.
+ВАЖНО: погода запрашивается ТОЛЬКО если место подтверждено геокодингом
+и указана дата. Иначе — детерминированный ответ с просьбой уточнить.
 """
 from __future__ import annotations
 
@@ -23,10 +22,10 @@ from app.services.ai.adapter import AIAdapterError, adapter
 from app.services.ai.prompts import get_system_prompt
 from app.services.ai.scenarios import detect_scenario
 from app.services.weather_service import (
+    GeoLocation,
     format_forecast_for_ai,
     geocode,
     get_forecast,
-    get_weather_for_request,
 )
 
 
@@ -37,7 +36,7 @@ class OrchestratorError(Exception):
     """Ошибка оркестратора (не удалось получить ответ AI)."""
 
 
-# ---------- Извлечение даты и места ----------
+# ---------- Извлечение даты ----------
 _RELATIVE_DATES = {
     "сегодня": 0,
     "завтра": 1,
@@ -68,11 +67,9 @@ def _extract_date(text: str) -> Optional[str]:
     return None
 
 
+# ---------- Извлечение места ----------
 def _extract_location_candidates(text: str) -> list[str]:
-    """
-    Возвращает список ВСЕХ потенциальных мест из текста.
-    Не фильтрует по существованию — это делает геокодинг.
-    """
+    """Возвращает список потенциальных мест из текста."""
     candidates: list[str] = []
     patterns = [
         r"(?:под|в|на|около|возле|рядом с)\s+([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+)*)",
@@ -91,26 +88,24 @@ def _extract_location_candidates(text: str) -> list[str]:
 
 async def _resolve_location(
     text: str, profile: Optional[UserProfile]
-) -> Optional[tuple[str, float, float]]:
+) -> Optional[GeoLocation]:
     """
     Пытается найти реальное место.
-    Возвращает (name, lat, lon) или None.
     Приоритет: явно упомянутое в тексте (подтверждённое геокодингом) > регион профиля.
     """
-    # 1. Явно упомянутые места — проверяем через геокодинг
+    # 1. Явно упомянутые места
     for candidate in _extract_location_candidates(text):
         loc = await geocode(candidate)
         if loc is not None:
-            logger.info("Location resolved: %s -> %s (%s)", candidate, loc.name, loc.admin1)
-            return (loc.name, loc.latitude, loc.longitude)
-        else:
-            logger.info("Location NOT found via geocode: %s", candidate)
+            return loc
+        logger.info("Location NOT found via geocode: %s", candidate)
 
     # 2. Fallback — регион из профиля
     if profile and profile.region:
         loc = await geocode(profile.region)
         if loc is not None:
-            return (loc.name, loc.latitude, loc.longitude)
+            logger.info("Using profile region as fallback: %s", profile.region)
+            return loc
 
     return None
 
@@ -153,57 +148,46 @@ async def process_text(
     # ---------- Погода для fishing_expert ----------
     if scenario == AIScenario.FISHING_EXPERT.value:
         date_str = _extract_date(text)
-        resolved = await _resolve_location(text, profile)
+        resolved: Optional[GeoLocation] = await _resolve_location(text, profile)
 
         if resolved is None:
-            # Место не подтверждено — просим уточнить
-            system += (
-                "\n\nВАЖНО: не удалось определить реальное место рыбалки. "
-                "Не выдумывай место и не подставляй его из истории. "
-                "Вежливо попроси пользователя указать конкретный населённый пункт "
-                "или водоём (например: «под Санкт-Петербургом», «озеро Селигер»)."
+            # Жёсткая блокировка: не идём в AI, сразу просим место
+            logger.info("Location not resolved, asking user for clarification")
+            return scenario, (
+                "Я не смог определить место рыбалки. "
+                "Уточните, пожалуйста, конкретный населённый пункт или водоём "
+                "(например: «под Санкт-Петербургом», «озеро Селигер»)."
             )
-        elif date_str is None:
-            # Место есть, даты нет
-            system += (
-                f"\n\nМесто рыбалки: {resolved[0]}. "
-                "Дата не указана. Вежливо уточни у пользователя дату "
-                "(например: «завтра», «в субботу», «2026-12-15»)."
+
+        if date_str is None:
+            logger.info("Date not specified, asking user for clarification")
+            return scenario, (
+                f"Место понял: {resolved.name}. "
+                "А на какую дату планируете рыбалку? "
+                "Напишите, например: «завтра», «в субботу» или «2026-12-15»."
             )
-        else:
-            # И место, и дата — запрашиваем погоду
-            try:
-                fc = await get_forecast(
-                    location=type("L", (), {
-                        "name": resolved[0],
-                        "latitude": resolved[1],
-                        "longitude": resolved[2],
-                        "country": None,
-                        "admin1": None,
-                    })(),
-                    date=date_str,
-                )
-                if fc is not None:
-                    weather_block = format_forecast_for_ai(fc)
-                    system += (
-                        "\n\nАктуальные данные о погоде (Open-Meteo, "
-                        f"получены {datetime.utcnow().isoformat()} UTC):\n"
-                        f"{weather_block}\n"
-                        "Используй эти данные для рекомендаций. "
-                        "Не выдумывай другие погодные параметры."
-                    )
-                    logger.info("Weather data injected for %s on %s", resolved[0], date_str)
-                else:
-                    system += (
-                        "\n\nВНИМАНИЕ: не удалось получить прогноз погоды для указанного места и даты. "
-                        "Честно скажи пользователю об этом и не выдумывай погоду."
-                    )
-            except Exception:
-                logger.exception("Weather service error")
+
+        # И место, и дата — запрашиваем погоду
+        try:
+            fc = await get_forecast(location=resolved, date=date_str)
+            if fc is not None:
+                weather_block = format_forecast_for_ai(fc)
                 system += (
-                    "\n\nВНИМАНИЕ: погодный сервис недоступен. "
-                    "Сообщи пользователю и не выдумывай прогноз."
+                    "\n\nАктуальные данные о погоде (Open-Meteo):\n"
+                    f"{weather_block}\n"
+                    "Используй эти данные. Не выдумывай другие погодные параметры."
                 )
+                logger.info("Weather data injected for %s on %s", resolved.name, date_str)
+            else:
+                return scenario, (
+                    "Не удалось получить прогноз погоды для указанного места и даты. "
+                    "Попробуйте уточнить место или дату."
+                )
+        except Exception:
+            logger.exception("Weather service error")
+            return scenario, (
+                "Погодный сервис временно недоступен. Попробуйте позже."
+            )
 
     messages: list[dict] = [{"role": "system", "content": system}]
     if history:

@@ -387,3 +387,26 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 - Кэш в памяти (без Redis).
 
 **Статус:** ✅ завершён.
+
+---
+
+## 🔄 Правка этапа 10 — полные файлы (weather_service, orchestrator, ai_chat)
+
+**`app/services/weather_service.py`:**
+- `_build_candidates(city)` — варианты написания (падежи, дефис/пробел).
+- `geocode()` — перебирает кандидатов, логирует `Geocode OK` / `Geocode: city not found`.
+- `get_forecast()` — логирует `Forecast OK` / `Forecast failed`.
+
+**`app/services/ai/orchestrator.py`:**
+- `_resolve_location()` возвращает `GeoLocation` (а не tuple).
+- Если место не найдено — **детерминированный ответ** «Уточните место», без похода в AI.
+- Если дата не указана — **детерминированный ответ** «Укажите дату».
+- Если погода недоступна — **детерминированный ответ**, без AI.
+- AI вызывается только когда место и дата подтверждены.
+
+**`app/handlers/ai_chat.py`:**
+- Импорт `markdown_to_html` из `app.utils.markdown`.
+- Ответ AI проходит через `markdown_to_html(...)` перед `message.answer(...)`.
+- `###`, `**`, `*` больше не отображаются как текст.
+
+**Требуется:** файл `app/utils/markdown.py` (создан ранее).
