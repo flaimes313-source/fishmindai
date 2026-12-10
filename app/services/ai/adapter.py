@@ -3,14 +3,18 @@
 - OAuth2: получаем access_token по client_id/client_secret.
 - Кэшируем токен до истечения TTL.
 - Поддерживает текст и изображения (multimodal).
+- Использует SSL-сертификат Минцифры (certs/russian_ca.crt) для проверки.
 - Возвращает текст ответа или бросает AIAdapterError.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+import ssl
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Optional
 
 import aiohttp
@@ -19,6 +23,27 @@ from app.config import settings
 
 
 logger = logging.getLogger(__name__)
+
+
+# ---------- SSL-контекст с сертификатом Минцифры ----------
+# Путь: <project_root>/certs/russian_ca.crt
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+CA_CERT_PATH = _PROJECT_ROOT / "certs" / "russian_ca.crt"
+
+
+def _make_ssl_context() -> ssl.SSLContext:
+    """
+    Создаёт SSL-контекст с сертификатом НУЦ Минцифры.
+    Если файла нет — возвращает стандартный контекст (будет ошибка SSL).
+    """
+    if CA_CERT_PATH.exists():
+        logger.info("Using custom CA bundle: %s", CA_CERT_PATH)
+        return ssl.create_default_context(cafile=str(CA_CERT_PATH))
+    logger.warning(
+        "CA bundle not found at %s — using default (GigaChat SSL may fail)",
+        CA_CERT_PATH,
+    )
+    return ssl.create_default_context()
 
 
 class AIAdapterError(Exception):
@@ -35,6 +60,14 @@ class GigaChatAdapter:
         self._access_token: Optional[str] = None
         self._token_expires_at: float = 0.0
         self._lock = asyncio.Lock()
+        self._ssl_ctx: ssl.SSLContext = _make_ssl_context()
+
+    def _new_session(self, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
+        """Создаёт ClientSession с нашим SSL-контекстом."""
+        return aiohttp.ClientSession(
+            timeout=timeout,
+            connector=aiohttp.TCPConnector(ssl=self._ssl_ctx),
+        )
 
     # ---------- OAuth ----------
     async def _fetch_token(self) -> str:
@@ -53,7 +86,7 @@ class GigaChatAdapter:
         )
 
         timeout = aiohttp.ClientTimeout(total=30)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with self._new_session(timeout) as session:
             try:
                 async with session.post(
                     settings.gigachat_auth_url, headers=headers, data=data, auth=auth
@@ -73,20 +106,21 @@ class GigaChatAdapter:
             raise AIAdapterError("No access_token in response")
 
         self._access_token = token
-        # expires_at — миллисекунды Unix (по документации GigaChat)
         if expires_at:
             self._token_expires_at = expires_at / 1000.0
         else:
             self._token_expires_at = time.time() + settings.gigachat_token_ttl
 
-        logger.info("GigaChat token refreshed, TTL=%ss", int(self._token_expires_at - time.time()))
+        logger.info(
+            "GigaChat token refreshed, TTL=%ss",
+            int(self._token_expires_at - time.time()),
+        )
         return token
 
     async def _get_token(self) -> str:
         """Возвращает валидный токен (обновляет при необходимости)."""
         async with self._lock:
             now = time.time()
-            # Обновляем за 60 секунд до истечения
             if self._access_token is None or now >= (self._token_expires_at - 60):
                 await self._fetch_token()
             return self._access_token  # type: ignore[return-value]
@@ -99,11 +133,6 @@ class GigaChatAdapter:
         temperature: float = 0.6,
         max_tokens: int = 1500,
     ) -> str:
-        """
-        Отправляет запрос в GigaChat /chat/completions.
-        messages — в формате OpenAI: [{"role": "user", "content": "..."}].
-        Для изображений content — список [{"type":"text",...},{"type":"image_url",...}].
-        """
         token = await self._get_token()
         model = model or settings.gigachat_model_text
 
@@ -122,11 +151,10 @@ class GigaChatAdapter:
         url = f"{settings.gigachat_api_url}/chat/completions"
 
         timeout = aiohttp.ClientTimeout(total=60)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with self._new_session(timeout) as session:
             try:
                 async with session.post(url, headers=headers, json=payload) as resp:
                     if resp.status == 401:
-                        # Токен протух — обновим и повторим один раз
                         logger.warning("GigaChat 401, refreshing token")
                         async with self._lock:
                             self._access_token = None
@@ -153,7 +181,6 @@ class GigaChatAdapter:
             logger.error("GigaChat parse error: %s; payload=%s", e, str(data)[:500])
             raise AIAdapterError(f"Parse error: {e}") from e
 
-        # usage (для учёта токенов)
         usage = data.get("usage", {})
         logger.debug(
             "GigaChat OK: prompt=%s completion=%s total=%s",
@@ -169,12 +196,6 @@ class GigaChatAdapter:
         image_bytes: bytes,
         model: Optional[str] = None,
     ) -> str:
-        """
-        Мультимодальный запрос: текст + изображение.
-        GigaChat принимает изображение в base64.
-        """
-        import base64
-
         model = model or settings.gigachat_model_vision
         b64 = base64.b64encode(image_bytes).decode("ascii")
         messages = [
