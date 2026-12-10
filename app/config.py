@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     )
 
     # ---------- AI: GigaChat ----------
+    gigachat_auth_key: str = Field(default="", alias="GIGACHAT_AUTH_KEY")
     gigachat_client_id: str = Field(default="", alias="GIGACHAT_CLIENT_ID")
     gigachat_client_secret: str = Field(default="", alias="GIGACHAT_CLIENT_SECRET")
     gigachat_auth_url: str = Field(
@@ -70,6 +71,7 @@ class Settings(BaseSettings):
         default="GigaChat-Pro", alias="GIGACHAT_MODEL_VISION"
     )
     gigachat_token_ttl: int = Field(default=1800, alias="GIGACHAT_TOKEN_TTL")
+    gigachat_scope: str = Field(default="GIGACHAT_API_PERS", alias="GIGACHAT_SCOPE")
 
     # ---------- Погода ----------
     weather_forecast_url: str = Field(

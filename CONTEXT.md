@@ -351,3 +351,20 @@ curl.exe -k "https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt" -
 **Очистка старых записей:**
 ```sql
 DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= NOW() - INTERVAL '1 day';
+
+---
+
+## 🔑 GigaChat Auth — Authorization Key (этап 8+)
+
+**Причина ошибки `Can't decode 'Authorization' header`:** для OAuth нужен готовый **Authorization Key** (Base64 из личного кабинета), а не перекодированные Client ID + Secret.
+
+**Переменные `.env` / BotHost:**
+- `GIGACHAT_AUTH_KEY` — основной (приоритет).
+- `GIGACHAT_CLIENT_ID` + `GIGACHAT_CLIENT_SECRET` — fallback (BasicAuth с `.strip()`).
+- `GIGACHAT_SCOPE` — по умолчанию `GIGACHAT_API_PERS` (для физлиц) / `GIGACHAT_API_CORP` (для юрлиц).
+
+**Файлы:**
+- `app/config.py` — добавлено `gigachat_auth_key`, `gigachat_scope`.
+- `app/services/ai/adapter.py` — `_fetch_token`: приоритет Authorization Key, fallback BasicAuth. SSL-контекст `certs/russian_ca.crt`.
+
+**Логи при успехе:** `GigaChat token refreshed, TTL=...`.

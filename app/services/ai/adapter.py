@@ -1,6 +1,6 @@
 """
 Единый адаптер для GigaChat API.
-- OAuth2: получаем access_token по client_id/client_secret.
+- OAuth2: получаем access_token по Authorization Key.
 - Кэшируем токен до истечения TTL.
 - Поддерживает текст и изображения (multimodal).
 - Использует SSL-сертификат Минцифры (certs/russian_ca.crt) для проверки.
@@ -71,19 +71,33 @@ class GigaChatAdapter:
 
     # ---------- OAuth ----------
     async def _fetch_token(self) -> str:
-        """Получает новый access_token по client_id/client_secret."""
+        """
+        Получает новый access_token.
+        Приоритет: Authorization Key (готовая Base64-строка).
+        Fallback: BasicAuth(client_id, client_secret) с .strip().
+        """
         headers = {
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept": "application/json",
             "RqUID": str(uuid.uuid4()),
         }
         data = {
-            "scope": "GIGACHAT_API_PERS",
+            "scope": settings.gigachat_scope,
             "grant_type": "client_credentials",
         }
-        auth = aiohttp.BasicAuth(
-            settings.gigachat_client_id, settings.gigachat_client_secret
-        )
+
+        # Приоритет 1: готовый Authorization Key
+        if settings.gigachat_auth_key.strip():
+            headers["Authorization"] = f"Basic {settings.gigachat_auth_key.strip()}"
+            auth = None
+            logger.debug("GigaChat auth: using Authorization Key")
+        else:
+            # Fallback: Client ID + Secret через BasicAuth
+            headers["Authorization"] = "Basic " + base64.b64encode(
+                f"{settings.gigachat_client_id.strip()}:{settings.gigachat_client_secret.strip()}".encode()
+            ).decode()
+            auth = None
+            logger.debug("GigaChat auth: using Client ID + Secret (BasicAuth)")
 
         timeout = aiohttp.ClientTimeout(total=30)
         async with self._new_session(timeout) as session:
