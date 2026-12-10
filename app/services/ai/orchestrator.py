@@ -1,6 +1,7 @@
 """
 Оркестратор AI.
 Жёстко блокирует запросы, если место не подтверждено геокодингом или нет даты.
+Добавлен стоп-лист для вымышленных мест.
 """
 from __future__ import annotations
 
@@ -33,6 +34,12 @@ class OrchestratorError(Exception):
 
 _RELATIVE_DATES = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
 
+# Стоп-лист для вымышленных или нерелевантных мест (в нижнем регистре)
+_FAKE_PLACES = {
+    "атлантида", "атлантиду", "марс", "луна", "нарния", "средиземье",
+    "хогвартс", "готем", "ваканда", "нигде", "космос",
+}
+
 
 def _extract_date(text: str) -> Optional[str]:
     lowered = text.lower()
@@ -62,7 +69,7 @@ def _extract_location_candidates(text: str) -> list[str]:
     ]
     ignore = {
         "рыбалку", "рыбалка", "реку", "озеро", "водоём", "водоем",
-        "щуку", "окуня", "судака", "карпа", "карася", "леща", "атлантиду",
+        "щуку", "окуня", "судака", "карпа", "карася", "леща"
     }
     for pat in patterns:
         for m in re.finditer(pat, text):
@@ -73,9 +80,19 @@ def _extract_location_candidates(text: str) -> list[str]:
 
 
 async def _resolve_location(text: str, profile: Optional[UserProfile]) -> Optional[GeoLocation]:
-    for candidate in _extract_location_candidates(text):
+    candidates = _extract_location_candidates(text)
+    
+    # Проверка на вымышленные места
+    for cand in candidates:
+        if cand.lower() in _FAKE_PLACES:
+            logger.info("Fake location detected: %s", cand)
+            return None
+
+    for candidate in candidates:
         loc = await geocode(candidate)
         if loc is not None:
+            # Дополнительная проверка: если геокодер нашел что-то в другой стране (не РФ/СНГ),
+            # можно отсечь, но пока оставим так.
             return loc
         logger.info("Location NOT found via geocode: %s", candidate)
 
@@ -163,14 +180,16 @@ async def process_text(
 
     # Вызов AI (только если не сработала блокировка)
     messages: list[dict] = [{"role": "system", "content": system}]
+    
+    # Жёсткая очистка истории от вымышленных мест, чтобы модель не цеплялась за них
     if history:
-        # Исключаем из истории сообщения, где упоминается "Атлантида" или другие несуществующие места,
-        # чтобы модель не цеплялась за них
-        clean_history = [
-            msg for msg in history 
-            if "атлантид" not in msg.get("content", "").lower()
-        ]
+        clean_history = []
+        for msg in history:
+            content_lower = msg.get("content", "").lower()
+            if not any(fake in content_lower for fake in _FAKE_PLACES):
+                clean_history.append(msg)
         messages.extend(clean_history)
+        
     messages.append({"role": "user", "content": text})
 
     try:

@@ -22,8 +22,8 @@ def markdown_to_html(text: str) -> str:
     # Списки
     text = re.sub(r"^\s*[-*]\s+", "• ", text, flags=re.MULTILINE)
     
-    # Горизонтальные линии --- убираем или меняем на пустую строку
-    text = re.sub(r"^---+$", "", text, flags=re.MULTILINE)
+    # Убираем горизонтальные линии (---, ***, ___)
+    text = re.sub(r"^\s*([-*_]\s*){3,}$", "", text, flags=re.MULTILINE)
     
     # Убираем лишние пустые строки
     text = re.sub(r"\n{3,}", "\n\n", text)
