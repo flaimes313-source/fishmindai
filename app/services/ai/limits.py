@@ -2,7 +2,8 @@
 Упрощённая проверка лимитов AI-запросов на этапе 9.
 Полноценный limits_service — на этапе 12.
 
-Считаем количество успешных AI-запросов за сегодня (МСК) в ai_usage.
+Считаем количество УСПЕШНЫХ AI-запросов за сегодня (МСК) в ai_usage.
+Неудачные попытки (success=False) НЕ расходуют лимит (ТЗ п. 8.5).
 """
 from __future__ import annotations
 
@@ -28,10 +29,12 @@ def _today_start_msk() -> datetime:
 
 
 async def get_today_ai_count(session: AsyncSession, user_id: int) -> int:
+    """Количество УСПЕШНЫХ AI-запросов за сегодня (МСК)."""
     start = _today_start_msk()
     stmt = select(func.count(AIUsage.id)).where(
         AIUsage.user_id == user_id,
         AIUsage.created_at >= start,
+        AIUsage.success.is_(True),  # ← только успешные
     )
     result = await session.execute(stmt)
     return int(result.scalar_one() or 0)
@@ -43,7 +46,6 @@ async def get_user_plan(session: AsyncSession, user_id: int) -> str:
     sub = result.scalar_one_or_none()
     if sub is None:
         return PlanType.FREE.value
-    # Если PRO истёк — считаем FREE
     if sub.plan == PlanType.PRO and sub.expires_at is not None:
         now = datetime.now(timezone.utc)
         if sub.expires_at < now:
@@ -55,7 +57,7 @@ async def get_daily_limit(plan: str) -> int:
     if plan == PlanType.PRO.value:
         return settings.pro_ai_requests_per_day
     if plan == PlanType.PREMIUM.value:
-        return 100  # задел, не используется
+        return 100
     return settings.free_ai_requests_per_day
 
 

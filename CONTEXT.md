@@ -332,3 +332,22 @@ git commit -m "feat(middlewares): db session middleware, throttling, consent/adm
 **Заглушки:** лимиты FREE/PRO используются из `settings` (этап 12 сделает их изменяемыми через админку).
 
 **Статус:** ✅ завершён.
+## Исправление SSL GigaChat (PowerShell)
+
+**Ошибка:** `Invoke-WebRequest : Не удается привязать параметр "WebSession"` — `curl` в PowerShell это псевдоним, нужно использовать `curl.exe`.
+
+**Правильная команда:**
+```powershell
+curl.exe -k "https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt" -w "`n" >> $(python -m certifi)
+
+---
+
+## 🐛 Исправление: ложное «лимит исчерпан»
+
+**Причина:** `get_today_ai_count` считал все записи `ai_usage`, включая `success=false` (неудачные попытки из-за SSL-ошибки). Они «съедали» лимит.
+
+**Решение:** в `limits.py` добавлено `AIUsage.success.is_(True)` — считаются только успешные запросы. Неудачные пишутся в `ai_usage` для аудита, но лимит не расходуют (ТЗ п. 8.5).
+
+**Очистка старых записей:**
+```sql
+DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= NOW() - INTERVAL '1 day';
