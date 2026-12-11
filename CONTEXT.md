@@ -495,3 +495,21 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 - `handlers/admin.py`: карточка пользователя с запросами, токенами и стоимостью.
 
 **Стоимость в карточке:** считается по тарифу Pro (0.5 ₽/1K), так как модель в `AIUsage` пока не сохраняется. Для точности по Lite/Max нужно добавить поле `model` в `AIUsage`.
+
+---
+
+## 🔄 Правка `user_service.py` — полный файл (этап 14)
+
+**Исправлено:**
+- `from sqlalchemy import case, delete, func, select, update` — добавлен `case`.
+- `get_user_stats`: `func.case(...)` → `case((AIUsage.success.is_(True), 1), else_=0)`.
+- `get_global_stats`: `func.sum(AIUsage.tokens_in) + func.sum(...)` обёрнуто в `func.coalesce(..., 0)`, чтобы не было `NULL` при отсутствии записей.
+
+**Состав:**
+- Чтение: `get_user`, `get_profile`, `get_subscription`, `get_all_users`.
+- Редактирование: `set_region`, `set_experience`, `toggle_notifications`, `set_favorite_fish`, `set_preferred_methods`.
+- Удаление: `delete_all_user_data`.
+- PRO (бессрочный): `grant_pro_by_telegram_id` (`expires_at = None`), `revoke_pro_by_telegram_id`, `get_all_pro_users`.
+- Статистика: `get_user_stats` (запросы + токены + `cost_rub` по тарифу Pro), `get_global_stats`.
+
+**Тарифы GigaChat (₽ / 1000 токенов):** Lite 0.065, Pro 0.5, Max 0.65. Константа `PRICE_PER_1K_TOKENS`.
