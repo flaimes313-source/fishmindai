@@ -1,14 +1,11 @@
 """
-Упрощённая проверка лимитов AI-запросов на этапе 9.
-Полноценный limits_service — на этапе 12.
-
-Считаем количество УСПЕШНЫХ AI-запросов за сегодня (МСК) в ai_usage.
-Неудачные попытки (success=False) НЕ расходуют лимит (ТЗ п. 8.5).
+Упрощённая проверка лимитов AI-запросов.
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +16,6 @@ from app.database.models import AIUsage, Subscription
 
 
 logger = logging.getLogger(__name__)
-
 MSK = timezone(timedelta(hours=3))
 
 
@@ -29,12 +25,9 @@ def _today_start_msk() -> datetime:
 
 
 async def get_today_ai_count(session: AsyncSession, user_id: int) -> int:
-    """Количество УСПЕШНЫХ AI-запросов за сегодня (МСК)."""
     start = _today_start_msk()
     stmt = select(func.count(AIUsage.id)).where(
-        AIUsage.user_id == user_id,
-        AIUsage.created_at >= start,
-        AIUsage.success.is_(True),  # ← только успешные
+        AIUsage.user_id == user_id, AIUsage.created_at >= start, AIUsage.success.is_(True)
     )
     result = await session.execute(stmt)
     return int(result.scalar_one() or 0)
@@ -62,10 +55,6 @@ async def get_daily_limit(plan: str) -> int:
 
 
 async def check_limit(session: AsyncSession, user_id: int) -> tuple[bool, int, int]:
-    """
-    Возвращает (allowed, used, limit).
-    allowed=True, если used < limit.
-    """
     plan = await get_user_plan(session, user_id)
     limit = await get_daily_limit(plan)
     used = await get_today_ai_count(session, user_id)
@@ -79,6 +68,8 @@ async def record_usage(
     scenario: str | None = None,
     success: bool = True,
     error_message: str | None = None,
+    tokens_in: Optional[int] = None,
+    tokens_out: Optional[int] = None,
 ) -> AIUsage:
     usage = AIUsage(
         user_id=user_id,
@@ -86,6 +77,8 @@ async def record_usage(
         scenario=scenario,
         success=success,
         error_message=error_message,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
     )
     session.add(usage)
     await session.flush()

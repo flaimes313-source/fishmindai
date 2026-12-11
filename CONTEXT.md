@@ -474,3 +474,24 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 - `app/services/user_service.py` — бессрочный PRO, `get_all_users`, `get_user_stats`, `get_global_stats`.
 - `app/keyboards/admin.py` — новые кнопки.
 - `app/handlers/admin.py` — полная логика.
+
+---
+
+## 🗂 Этап 14 (полная админка + стоимость GigaChat)
+
+**Тарифы GigaChat для ИП/юрлиц (синхронно, ₽/1000 токенов):**
+- Lite (GigaChat, GigaChat-2): 0.065 ₽
+- Pro (GigaChat-Pro, GigaChat-2-Pro): 0.5 ₽
+- Max (GigaChat-Max, GigaChat-2-Max): 0.65 ₽
+- Источник: https://developers.sber.ru/docs/ru/gigachat/tariffs/legal-tariffs
+
+**Изменения:**
+- `adapter.py`: `chat()` и `chat_with_image()` возвращают `(text, usage)`.
+- `orchestrator.py`: `process_text` / `process_photo` возвращают `(scenario, answer, usage)`.
+- `ai_chat.py`: сохраняет `tokens_in`, `tokens_out` в `AIUsage`.
+- `limits.py`: `record_usage` принимает `tokens_in`, `tokens_out`.
+- `user_service.py`: `get_user_stats` считает токены и рубли (`cost_rub`), `get_global_stats` — общие токены.
+- `keyboards/admin.py`: `admin_users_list_kb` (кнопки пользователей), `admin_user_detail_kb`.
+- `handlers/admin.py`: карточка пользователя с запросами, токенами и стоимостью.
+
+**Стоимость в карточке:** считается по тарифу Pro (0.5 ₽/1K), так как модель в `AIUsage` пока не сохраняется. Для точности по Lite/Max нужно добавить поле `model` в `AIUsage`.
