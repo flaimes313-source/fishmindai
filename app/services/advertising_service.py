@@ -32,7 +32,7 @@ async def create_advertiser(
     )
     session.add(campaign)
     await session.flush()
-    logger.info("Advertiser created: %s (%s)", name, url)
+    logger.info("Advertiser created: %s (%s) kw=%s", name, url, keywords)
     return adv
 
 
@@ -41,7 +41,7 @@ async def get_relevant_campaign(
 ) -> Optional[AdCampaign]:
     """
     Ищет активную кампанию, чьи ключевые слова встречаются в запросе.
-    Возвращает кампанию или None.
+    Учитывает падежи (ищет по корню слова) и регистр.
     """
     now = datetime.now(timezone.utc)
     stmt = select(AdCampaign).where(
@@ -52,6 +52,8 @@ async def get_relevant_campaign(
 
     campaigns = list((await session.execute(stmt)).scalars().all())
     query_lower = query_text.lower()
+    
+    logger.info("Checking ads for query: '%s'. Found %d active campaigns.", query_lower, len(campaigns))
 
     for camp in campaigns:
         if not camp.keywords:
@@ -60,10 +62,16 @@ async def get_relevant_campaign(
             keywords = json.loads(camp.keywords)
         except (json.JSONDecodeError, TypeError):
             continue
+            
         for kw in keywords:
-            if kw.lower() in query_lower:
-                logger.info("Relevant campaign found: %s (kw=%s)", camp.title, kw)
+            # Берем корень слова (первые 4-5 букв), чтобы игнорировать падежи
+            # Например: "катушка" -> "катуш", "катушку" -> "катуш"
+            kw_root = kw.lower()[:5]
+            if kw_root in query_lower:
+                logger.info("Relevant campaign found: %s (matched kw='%s' in query)", camp.title, kw)
                 return camp
+                
+    logger.info("No relevant campaigns found for query: '%s'", query_lower)
     return None
 
 
@@ -71,6 +79,7 @@ async def record_ad_click(session: AsyncSession, campaign_id: int, user_id: Opti
     click = AdClick(campaign_id=campaign_id, user_id=user_id)
     session.add(click)
     await session.flush()
+    logger.info("Ad click recorded: campaign_id=%s, user_id=%s", campaign_id, user_id)
 
 
 async def get_all_advertisers_with_stats(session: AsyncSession) -> list[dict]:
