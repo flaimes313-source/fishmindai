@@ -298,17 +298,17 @@ async def cb_ads(call: CallbackQuery, session: AsyncSession) -> None:
     await call.answer()
 
 
-@router.callback_query(F.data.startswith("admin:ad:"))
+# --- ВАЖНО: Фильтр исключает toggle и delete, чтобы не перехватывать их ---
+@router.callback_query(
+    F.data.startswith("admin:ad:")
+    & ~F.data.contains("toggle")
+    & ~F.data.contains("delete")
+)
 async def cb_ad_detail(call: CallbackQuery, session: AsyncSession) -> None:
     parts = call.data.split(":")
-    if len(parts) < 3:
-        await call.answer("Ошибка", show_alert=True)
-        return
-    if parts[2] in ("toggle", "delete", "delete_confirm"):
-        return  # обрабатываются ниже
     try:
         campaign_id = int(parts[2])
-    except ValueError:
+    except (ValueError, IndexError):
         await call.answer("Некорректный ID", show_alert=True)
         return
 
@@ -317,6 +317,7 @@ async def cb_ad_detail(call: CallbackQuery, session: AsyncSession) -> None:
     if camp is None:
         await call.answer("Кампания не найдена", show_alert=True)
         return
+
     is_active = camp.is_active
     status_text = "🟢 Активна" if is_active else "🔴 На паузе"
 
@@ -343,7 +344,23 @@ async def cb_ad_toggle(call: CallbackQuery, session: AsyncSession) -> None:
         return
     new_status = await toggle_campaign_status(session, campaign_id)
     await call.answer("Включено ✅" if new_status else "Выключено ⏸")
-    await cb_ad_detail(call, session)
+    
+    # Перерисовываем карточку (вызываем логику cb_ad_detail вручную)
+    camp = await get_campaign(session, campaign_id)
+    stats = await get_campaign_stats(session, campaign_id)
+    if camp:
+        status_text = "🟢 Активна" if camp.is_active else "🔴 На паузе"
+        text = (
+            f"📢 <b>Кампания #{campaign_id}</b>\n\n"
+            f"Статус: {status_text}\n"
+            f"Всего кликов: <b>{stats['total_clicks']}</b>\n"
+            f"Сегодня: <b>{stats['today_clicks']}</b>\n\n"
+            f"<i>Данные обновлены</i>"
+        )
+        try:
+            await call.message.edit_text(text, reply_markup=admin_ad_detail_kb(campaign_id, camp.is_active))
+        except Exception:
+            pass
 
 
 @router.callback_query(F.data.startswith("admin:ad:delete:"))
@@ -376,7 +393,6 @@ async def cb_ad_delete(call: CallbackQuery, session: AsyncSession) -> None:
     success = await delete_campaign(session, campaign_id)
     if success:
         await call.answer("Удалено")
-        # Обновляем список
         advertisers = await get_all_advertisers_with_stats(session)
         text = (
             "📢 <b>Реклама</b>\n\nНажмите на рекламодателя для статистики:"
