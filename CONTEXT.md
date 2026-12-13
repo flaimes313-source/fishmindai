@@ -534,3 +534,30 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 - `app/handlers/admin.py` — FSM для всех сценариев.
 
 **Особенность рассылки:** при `TelegramForbiddenError` обновляется `User.is_blocked = True` (поле из модели).
+
+---
+
+## 🗂 Этап 14 (Финал) — Реклама, рассылка с фото, список рекламодателей
+
+**Изменения в моделях:**
+- `Advertiser.logo_file_id` (String, nullable) — file_id картинки для рассылки.
+- `AdCampaign.keywords` (Text, JSON-список) — слова для совпадения с запросом.
+
+**Сервисы:**
+- `advertising_service.py`: `create_advertiser(name, url, keywords)`, `get_relevant_campaign(query_text)`, `record_ad_click`, `get_all_advertisers_with_stats`, `get_campaign_stats`.
+- `mailing_service.py`: `send_mailing` с поддержкой `photo_file_id`, `button_text`, `button_url`. Inline-кнопка-ссылка.
+- `keyboards/admin.py`: `admin_ads_menu_kb(advertisers)` (список кнопками), `admin_ad_detail_kb`, `admin_mailing_type_kb`.
+
+**AI-чат:**
+- После ответа AI в `handle_text` вызывается `get_relevant_campaign`. Если есть — отправляется второе сообщение с пометкой «Рекламное предложение» и inline-кнопкой `callback_data="ad:click:{id}"`.
+- Хендлер `ad:click:` записывает клик в `AdClick`.
+
+**Админка:**
+- «📢 Реклама» → список рекламодателей кнопками → нажатие открывает статистику кликов (всего/сегодня).
+- Добавление рекламодателя: имя → URL → ключевые слова через запятую.
+- «📨 Рассылка»: выбор типа (текст/фото) → текст/фото → кнопка (опционально) → аудитория → отправка.
+
+**SQL для BotHost (обязательно):**
+```sql
+ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS logo_file_id VARCHAR(256);
+ALTER TABLE ad_campaigns ADD COLUMN IF NOT EXISTS keywords TEXT;

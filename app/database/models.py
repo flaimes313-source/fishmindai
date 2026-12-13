@@ -169,7 +169,7 @@ class Payment(Base, IDMixin, TimestampMixin):
     paid_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    raw_payload: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON от провайдера
+    raw_payload: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="payments")
 
@@ -249,7 +249,7 @@ class FishingSession(Base, IDMixin, TimestampMixin):
     bait_used: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     weather_conditions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    photo_file_ids: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список
+    photo_file_ids: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="fishing_sessions")
     catches: Mapped[list["Catch"]] = relationship(
@@ -279,7 +279,7 @@ class Catch(Base, IDMixin, TimestampMixin):
 # ============================================================
 
 class FishSpecies(Base, IDMixin):
-    """Справочник видов рыб (для фотоанализа и дневника)."""
+    """Справочник видов рыб."""
     __tablename__ = "fish_species"
 
     name_ru: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
@@ -289,7 +289,7 @@ class FishSpecies(Base, IDMixin):
 
 
 # ============================================================
-# РЕКЛАМА (вариант А — управляемая ссылка)
+# РЕКЛАМА
 # ============================================================
 
 class Advertiser(Base, IDMixin, TimestampMixin):
@@ -299,12 +299,13 @@ class Advertiser(Base, IDMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     website_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     logo_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    logo_file_id: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)  # <-- НОВОЕ
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
 class AdCampaign(Base, IDMixin, TimestampMixin):
-    """Рекламная кампания (ссылка + категории + срок)."""
+    """Рекламная кампания (ссылка + категории + срок + ключевые слова)."""
     __tablename__ = "ad_campaigns"
 
     advertiser_id: Mapped[int] = mapped_column(
@@ -312,7 +313,8 @@ class AdCampaign(Base, IDMixin, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     ad_url: Mapped[str] = mapped_column(String(512), nullable=False)
-    categories: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список
+    keywords: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # <-- НОВОЕ (JSON-список)
+    categories: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список (на будущее)
     priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     starts_at: Mapped[Optional[datetime]] = mapped_column(
@@ -339,21 +341,21 @@ class AdClick(Base, IDMixin):
 
 
 # ============================================================
-# ПРОМПТЫ И НАСТРОЙКИ (для админ-панели)
+# ПРОМПТЫ И НАСТРОЙКИ
 # ============================================================
 
 class PromptTemplate(Base, IDMixin, TimestampMixin):
-    """Версии системных промптов (переопределяются в админке)."""
+    """Версии системных промптов."""
     __tablename__ = "prompt_templates"
 
-    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)  # e.g. fishing_expert
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     version: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
 class Setting(Base, IDMixin, TimestampMixin):
-    """Ключ-значение настройки (тексты, лимиты, ссылки) для админки."""
+    """Ключ-значение настройки."""
     __tablename__ = "settings"
 
     key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
