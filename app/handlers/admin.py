@@ -1,6 +1,6 @@
 """
-Админ-панель: PRO, пользователи, статистика, реклама, настройки, рассылка.
-Доступ только для Telegram ID из ADMIN_TELEGRAM_IDS.
+Админ-панель: PRO, пользователи, статистика, реклама (вкл/выкл/удалить),
+настройки, рассылка. Доступ только для ADMIN_TELEGRAM_IDS.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.filters.admin_filter import IsAdminFilter
 from app.keyboards.admin import (
+    admin_ad_delete_confirm_kb,
     admin_ad_detail_kb,
     admin_ads_menu_kb,
     admin_cancel_kb,
@@ -27,8 +28,11 @@ from app.keyboards.admin import (
 )
 from app.services.advertising_service import (
     create_advertiser,
+    delete_campaign,
     get_all_advertisers_with_stats,
+    get_campaign,
     get_campaign_stats,
+    toggle_campaign_status,
 )
 from app.services.mailing_service import send_mailing
 from app.services.user_service import (
@@ -47,19 +51,15 @@ router.callback_query.filter(IsAdminFilter())
 
 
 class AdminStates(StatesGroup):
-    # PRO whitelist
     waiting_for_add_id = State()
     waiting_for_remove_id = State()
-    # Реклама
     waiting_for_ad_name = State()
     waiting_for_ad_url = State()
     waiting_for_ad_keywords = State()
-    # Рассылка
     waiting_for_mailing_photo = State()
     waiting_for_mailing_text = State()
     waiting_for_mailing_button_text = State()
     waiting_for_mailing_button_url = State()
-    # Личное сообщение
     waiting_for_personal_msg_text = State()
 
 
@@ -106,7 +106,6 @@ async def cb_users(call: CallbackQuery, session: AsyncSession) -> None:
         )
         await call.answer()
         return
-
     await call.message.edit_text(
         "👤 <b>Пользователи</b>\nНажмите на пользователя для деталей:",
         reply_markup=admin_users_list_kb(users),
@@ -147,11 +146,9 @@ async def cb_user_detail(call: CallbackQuery, session: AsyncSession) -> None:
         f"• Стоимость: <b>{stats['cost_rub']} ₽</b>\n\n"
         f"📝 <b>Последние запросы:</b>\n" + ("\n".join(recent_lines) if recent_lines else "—")
     )
-
     try:
         await call.message.edit_text(text, reply_markup=admin_user_detail_kb(telegram_id))
     except Exception:
-        # Если текст не изменился — просто обновим клавиатуру ответом
         pass
     await call.answer()
 
@@ -237,7 +234,7 @@ async def cb_add_pro(call: CallbackQuery, state: FSMContext) -> None:
 async def process_add_id(message: Message, state: FSMContext, session: AsyncSession) -> None:
     text = (message.text or "").strip()
     if not text.isdigit():
-        await message.answer("Ошибка: ID должен состоять только из цифр. Попробуйте снова.")
+        await message.answer("Ошибка: ID должен состоять только из цифр.")
         return
     success = await grant_pro_by_telegram_id(session, int(text))
     if success:
@@ -247,7 +244,7 @@ async def process_add_id(message: Message, state: FSMContext, session: AsyncSess
         )
     else:
         await message.answer(
-            f"❌ Пользователь с ID <code>{text}</code> не найден (он должен сначала нажать /start).",
+            f"❌ Пользователь с ID <code>{text}</code> не найден (нажмите /start).",
             reply_markup=admin_menu_kb(),
         )
     await state.clear()
@@ -267,12 +264,12 @@ async def cb_revoke_pro(call: CallbackQuery, state: FSMContext) -> None:
 async def process_remove_id(message: Message, state: FSMContext, session: AsyncSession) -> None:
     text = (message.text or "").strip()
     if not text.isdigit():
-        await message.answer("Ошибка: ID должен состоять только из цифр. Попробуйте снова.")
+        await message.answer("Ошибка: ID должен состоять только из цифр.")
         return
     success = await revoke_pro_by_telegram_id(session, int(text))
     if success:
         await message.answer(
-            f"✅ PRO снят для ID <code>{text}</code>. Тариф изменён на FREE.",
+            f"✅ PRO снят для ID <code>{text}</code>.",
             reply_markup=admin_menu_kb(),
         )
     else:
@@ -297,32 +294,100 @@ async def cb_ads(call: CallbackQuery, session: AsyncSession) -> None:
     try:
         await call.message.edit_text(text, reply_markup=admin_ads_menu_kb(advertisers))
     except Exception:
-        # Клавиатура изменилась (добавился/удалился рекламодатель) — просто ответим
         await call.message.edit_reply_markup(reply_markup=admin_ads_menu_kb(advertisers))
     await call.answer()
 
 
 @router.callback_query(F.data.startswith("admin:ad:"))
 async def cb_ad_detail(call: CallbackQuery, session: AsyncSession) -> None:
+    parts = call.data.split(":")
+    if len(parts) < 3:
+        await call.answer("Ошибка", show_alert=True)
+        return
+    if parts[2] in ("toggle", "delete", "delete_confirm"):
+        return  # обрабатываются ниже
     try:
-        campaign_id = int(call.data.split(":")[2])
-    except (ValueError, IndexError):
+        campaign_id = int(parts[2])
+    except ValueError:
         await call.answer("Некорректный ID", show_alert=True)
         return
 
     stats = await get_campaign_stats(session, campaign_id)
+    camp = await get_campaign(session, campaign_id)
+    if camp is None:
+        await call.answer("Кампания не найдена", show_alert=True)
+        return
+    is_active = camp.is_active
+    status_text = "🟢 Активна" if is_active else "🔴 На паузе"
+
     text = (
         f"📢 <b>Кампания #{campaign_id}</b>\n\n"
+        f"Статус: {status_text}\n"
         f"Всего кликов: <b>{stats['total_clicks']}</b>\n"
         f"Сегодня: <b>{stats['today_clicks']}</b>\n\n"
         f"<i>Данные обновлены</i>"
     )
     try:
-        await call.message.edit_text(text, reply_markup=admin_ad_detail_kb(campaign_id))
+        await call.message.edit_text(text, reply_markup=admin_ad_detail_kb(campaign_id, is_active))
     except Exception:
-        # Telegram: message is not modified — игнорируем
         pass
-    await call.answer("Обновлено")
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("admin:ad:toggle:"))
+async def cb_ad_toggle(call: CallbackQuery, session: AsyncSession) -> None:
+    try:
+        campaign_id = int(call.data.split(":")[3])
+    except (ValueError, IndexError):
+        await call.answer("Ошибка", show_alert=True)
+        return
+    new_status = await toggle_campaign_status(session, campaign_id)
+    await call.answer("Включено ✅" if new_status else "Выключено ⏸")
+    await cb_ad_detail(call, session)
+
+
+@router.callback_query(F.data.startswith("admin:ad:delete:"))
+async def cb_ad_delete_confirm(call: CallbackQuery) -> None:
+    try:
+        campaign_id = int(call.data.split(":")[3])
+    except (ValueError, IndexError):
+        await call.answer("Ошибка", show_alert=True)
+        return
+
+    try:
+        await call.message.edit_text(
+            f"⚠️ <b>Вы уверены, что хотите удалить кампанию #{campaign_id}?</b>\n\n"
+            "Это действие необратимо. Статистика кликов будет потеряна.",
+            reply_markup=admin_ad_delete_confirm_kb(campaign_id),
+        )
+    except Exception:
+        pass
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("admin:ad:delete_confirm:"))
+async def cb_ad_delete(call: CallbackQuery, session: AsyncSession) -> None:
+    try:
+        campaign_id = int(call.data.split(":")[3])
+    except (ValueError, IndexError):
+        await call.answer("Ошибка", show_alert=True)
+        return
+
+    success = await delete_campaign(session, campaign_id)
+    if success:
+        await call.answer("Удалено")
+        # Обновляем список
+        advertisers = await get_all_advertisers_with_stats(session)
+        text = (
+            "📢 <b>Реклама</b>\n\nНажмите на рекламодателя для статистики:"
+            if advertisers else "📢 <b>Реклама</b>\n\nПока нет добавленных рекламодателей."
+        )
+        try:
+            await call.message.edit_text(text, reply_markup=admin_ads_menu_kb(advertisers))
+        except Exception:
+            pass
+    else:
+        await call.answer("Кампания не найдена", show_alert=True)
 
 
 @router.callback_query(F.data == "admin:ads:add")
@@ -353,9 +418,7 @@ async def process_ad_url(message: Message, state: FSMContext) -> None:
         await message.answer("Ссылка должна начинаться с http:// или https://. Введите снова:")
         return
     await state.update_data(ad_url=url)
-    await message.answer(
-        "Введите ключевые слова через запятую (например: спиннинг, катушка, блесна):"
-    )
+    await message.answer("Введите ключевые слова через запятую (например: спиннинг, катушка):")
     await state.set_state(AdminStates.waiting_for_ad_keywords)
 
 
@@ -402,7 +465,7 @@ async def cb_mailing(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("admin:mail:type:"))
 async def cb_mailing_type(call: CallbackQuery, state: FSMContext) -> None:
-    mail_type = call.data.split(":")[3]  # text | photo
+    mail_type = call.data.split(":")[3]
     await state.update_data(mail_type=mail_type)
     if mail_type == "photo":
         await call.message.edit_text(
@@ -459,11 +522,9 @@ async def process_mailing_button_text(message: Message, state: FSMContext) -> No
         )
         await state.set_state(None)
         return
-
     if not raw:
         await message.answer("Текст кнопки не может быть пустым. Введите снова или /skip:")
         return
-
     await state.update_data(button_text=raw)
     await message.answer("Введите URL для кнопки (http:// или https://):")
     await state.set_state(AdminStates.waiting_for_mailing_button_url)
@@ -487,9 +548,8 @@ async def process_mailing_button_url(message: Message, state: FSMContext) -> Non
 async def cb_mailing_audience(
     call: CallbackQuery, state: FSMContext, session: AsyncSession, bot: Bot
 ) -> None:
-    audience = call.data.split(":")[3]  # all | pro | free
+    audience = call.data.split(":")[3]
     data = await state.get_data()
-
     text = data.get("mail_text", "")
     photo_file_id = data.get("photo_file_id")
     button_text = data.get("button_text")
@@ -527,7 +587,7 @@ async def cb_mailing_audience(
 
 
 # ============================================================
-# НАСТРОЙКИ (заглушка — редактирование промптов)
+# НАСТРОЙКИ (заглушка)
 # ============================================================
 
 @router.callback_query(F.data == "admin:settings")

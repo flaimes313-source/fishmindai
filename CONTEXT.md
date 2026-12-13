@@ -561,3 +561,27 @@ DELETE FROM ai_usage WHERE user_id = <ID> AND success = false AND created_at >= 
 ```sql
 ALTER TABLE advertisers ADD COLUMN IF NOT EXISTS logo_file_id VARCHAR(256);
 ALTER TABLE ad_campaigns ADD COLUMN IF NOT EXISTS keywords TEXT;
+
+---
+
+## 🗂 Этап 14 — Управление рекламой (вкл/выкл/удалить) — ФИНАЛ
+
+**`app/services/advertising_service.py`:**
+- `get_campaign(campaign_id)` — получить кампанию по ID.
+- `toggle_campaign_status(campaign_id)` — переключает `is_active` у кампании и магазина, возвращает новый статус.
+- `delete_campaign(campaign_id)` — удаляет кампанию; если у магазина больше нет других кампаний, удаляет и его.
+
+**`app/keyboards/admin.py`:**
+- `admin_ads_menu_kb(advertisers)` — список рекламодателей с иконкой 🟢/🔴 (статус).
+- `admin_ad_detail_kb(campaign_id, is_active)` — кнопки: ⏸ Выключить / ▶️ Включить, 🗑 Удалить, 🔄 Обновить, ◀️ К списку.
+- `admin_ad_delete_confirm_kb(campaign_id)` — подтверждение удаления.
+
+**`app/handlers/admin.py`:**
+- `cb_ad_detail` — карточка кампании со статусом и статистикой.
+- `cb_ad_toggle` — переключает статус.
+- `cb_ad_delete_confirm` — запрос подтверждения.
+- `cb_ad_delete` — удаление.
+
+**Логика:**
+- Выключенная кампания не показывается (фильтр `is_active=True` в `get_relevant_campaign`).
+- При удалении кампании удаляется и магазин, если у него нет других кампаний.
