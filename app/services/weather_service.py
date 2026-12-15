@@ -2,8 +2,8 @@
 Погодный сервис Open-Meteo.
 - Геокодинг: geocoding-api.open-meteo.com/v1/search
 - Прогноз: api.open-meteo.com/v1/forecast
-- Кэш в памяти (без Redis, по ТЗ), TTL из настроек.
-- Нормализация падежей для геокодинга.
+- Кэш в памяти.
+- Нормализация названий + словарь разговорных названий (Питер → Санкт-Петербург).
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 class WeatherError(Exception):
-    """Ошибка погодного сервиса."""
+    pass
 
 
 @dataclass
@@ -48,7 +48,6 @@ class WeatherForecast:
     raw: dict = field(default_factory=dict)
 
 
-# ---------- Кэш в памяти ----------
 _CACHE: dict[str, tuple[float, object]] = {}
 
 
@@ -67,21 +66,52 @@ def _cache_set(key: str, value: object) -> None:
     _CACHE[key] = (time.time(), value)
 
 
-# ---------- Нормализация названий ----------
+# ---------- Разговорные названия → официальные ----------
+_CITY_ALIASES: dict[str, str] = {
+    "питер": "Санкт-Петербург",
+    "питере": "Санкт-Петербург",
+    "спб": "Санкт-Петербург",
+    "мск": "Москва",
+    "москва": "Москва",
+    "екб": "Екатеринбург",
+    "нск": "Новосибирск",
+    "нижний": "Нижний Новгород",
+    "ростов": "Ростов-на-Дону",
+}
+
+
+def _normalize_city(city: str) -> str:
+    low = city.strip().lower()
+    if low in _CITY_ALIASES:
+        return _CITY_ALIASES[low]
+    return city.strip()
+
+
 def _build_candidates(city: str) -> list[str]:
-    """Строит список вариантов названия для геокодинга."""
+    """
+    Варианты названия для геокодинга.
+    Не режем окончания, если название уже похоже на полное (Карелия, Москва).
+    """
     city = city.strip()
-    candidates: list[str] = [city]
+    candidates = [city]
 
-    suffixes = ("ом", "ем", "ой", "ей", "а", "я", "е", "у", "ю", "и", "ы")
-    for suffix in suffixes:
-        if city.endswith(suffix) and len(city) > len(suffix) + 2:
-            candidates.append(city[: -len(suffix)])
+    # Разговорные алиасы
+    norm = _normalize_city(city)
+    if norm != city:
+        candidates.insert(0, norm)
 
+    # Дефис ↔ пробел
     if "-" in city:
         candidates.append(city.replace("-", " "))
     if " " in city:
         candidates.append(city.replace(" ", "-"))
+
+    # Снимаем только самые очевидные падежные окончания,
+    # но НЕ трогаем слова, оканчивающиеся на "-ия", "-ии" (Карелия, Карелии)
+    if not city.lower().endswith(("ия", "ии", "ию")):
+        for suffix in ("ом", "ем", "ой", "ей", "у", "ю"):
+            if city.lower().endswith(suffix) and len(city) > len(suffix) + 3:
+                candidates.append(city[: -len(suffix)])
 
     seen: set[str] = set()
     result: list[str] = []
@@ -93,9 +123,8 @@ def _build_candidates(city: str) -> list[str]:
     return result
 
 
-# ---------- Геокодинг ----------
 async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
-    """Ищет координаты по названию, пробуя разные варианты."""
+    """Ищет координаты по названию."""
     for cand in _build_candidates(city):
         key = f"geo:{cand.lower()}:{count}"
         cached = _cache_get(key)
@@ -126,16 +155,14 @@ async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
             admin1=r.get("admin1"),
         )
         _cache_set(key, loc)
-        logger.info("Geocode OK: %s -> %s (%s)", city, loc.name, loc.admin1)
+        logger.info("Geocode OK: %s -> %s (%s, %s)", city, loc.name, loc.admin1, loc.country)
         return loc
 
     logger.info("Geocode: city not found: %s", city)
     return None
 
 
-# ---------- Прогноз ----------
 async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherForecast]:
-    """Получает прогноз на дату (YYYY-MM-DD) для координат."""
     key = f"fc:{location.latitude:.4f}:{location.longitude:.4f}:{date}"
     cached = _cache_get(key)
     if cached is not None:
@@ -190,7 +217,6 @@ async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherFore
     return forecast
 
 
-# ---------- Форматирование для AI ----------
 def weather_code_to_text(code: Optional[int]) -> str:
     if code is None:
         return "нет данных"
@@ -229,9 +255,7 @@ def format_forecast_for_ai(fc: WeatherForecast) -> str:
     )
 
 
-# ---------- Удобная обёртка ----------
 async def get_weather_for_request(city: str, date: str) -> Optional[WeatherForecast]:
-    """Геокодинг + прогноз. Возвращает None, если данные не получены."""
     loc = await geocode(city)
     if loc is None:
         return None

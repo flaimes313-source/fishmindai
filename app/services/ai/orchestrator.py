@@ -5,6 +5,7 @@
   НЕ передаём историю, отвечаем с контекстом региона.
 - Прогноз/подготовка на дату — требуем место и дату, иначе уточняем.
 - Погода вставляется только если есть и место, и дата, и запрос про прогноз/подготовку.
+- Явно указанное место в тексте имеет приоритет над регионом профиля.
 """
 from __future__ import annotations
 
@@ -56,10 +57,6 @@ def _is_reference_question(text: str) -> bool:
 
 
 def _wants_forecast(text: str) -> bool:
-    """
-    Есть ли в запросе запрос прогноза/подготовки на дату.
-    Ключевые слова + явная дата.
-    """
     low = text.lower()
     if any(kw in low for kw in _FORECAST_KEYWORDS):
         return True
@@ -91,13 +88,16 @@ def _extract_date(text: str) -> Optional[str]:
 
 def _extract_location_candidates(text: str) -> list[str]:
     candidates = []
-    patterns = [r"(?:под|в|на|около|возле|рядом с)\s+([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+)*)"]
+    patterns = [
+        r"(?:под|в|на|около|возле|рядом с)\s+([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+)*)",
+        r"\b(Питер|Питере|СПб|Санкт-Петербург|Москва|Москве|Карелия|Карелии)\b",
+    ]
     ignore = {
         "рыбалку", "рыбалка", "реку", "озеро", "водоём", "водоем",
         "щуку", "окуня", "судака", "карпа", "карася", "леща",
     }
     for pat in patterns:
-        for m in re.finditer(pat, text):
+        for m in re.finditer(pat, text, flags=re.IGNORECASE):
             c = m.group(1)
             if c.lower() not in ignore:
                 candidates.append(c)
@@ -155,7 +155,6 @@ async def process_text(
     is_reference = _is_reference_question(text)
     wants_forecast = _wants_forecast(text)
 
-    # ---------- Логика погоды и уточнений ----------
     if scenario == AIScenario.FISHING_EXPERT.value and not is_reference:
         date_str = _extract_date(text)
         resolved = await _resolve_location(text, profile)
