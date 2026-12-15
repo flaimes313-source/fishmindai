@@ -95,6 +95,10 @@ def _format_profile(user, profile, subscription) -> str:
     if plan == PlanType.FREE.value:
         bonus_line = "\n🎁 При первой покупке PRO — 14 дней в подарок"
 
+    notif_line = f"🔔 Уведомления: {notif}"
+    if profile and profile.notifications_enabled:
+        notif_line += "\n   (напоминания о рыбалке, прогноз погоды, подписка)"
+
     return (
         f"{TEXTS['profile_title']}\n\n"
         f"🆔 Telegram ID: <code>{user.telegram_id}</code>\n"
@@ -105,7 +109,7 @@ def _format_profile(user, profile, subscription) -> str:
         f"🐟 Любимые рыбы: {fish_str}\n"
         f"🎣 Способы ловли: {methods_str}\n"
         f"📊 Опыт: {exp}\n"
-        f"🔔 Уведомления: {notif}\n\n"
+        f"{notif_line}\n\n"
         f"⭐ Тариф: <b>{plan_label}</b>\n"
         f"📆 Действует до: {expires}"
         f"{bonus_line}"
@@ -156,7 +160,9 @@ async def cb_toggle_notifications(call: CallbackQuery, session: AsyncSession) ->
     if user is None:
         await call.answer("Пользователь не найден", show_alert=True); return
     new_value = await toggle_notifications(session, user.id)
-    await call.answer(f"Уведомления: {'вкл' if new_value else 'выкл'}")
+    await call.answer(
+        "🔔 Уведомления включены" if new_value else "🔕 Уведомления выключены"
+    )
     profile = await get_profile(session, user.id)
     subscription = await get_subscription(session, user.id)
     await _safe_edit(call, _format_profile(user, profile, subscription), profile_kb())
