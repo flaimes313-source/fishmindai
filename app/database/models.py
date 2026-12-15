@@ -62,18 +62,24 @@ class User(Base, IDMixin, TimestampMixin):
 
 
 class UserProfile(Base, IDMixin, TimestampMixin):
-    """Профиль пользователя (регион, опыт, предпочтения, часовой пояс)."""
+    """Профиль пользователя (регион, опыт, предпочтения, часовой пояс, уведомления)."""
     __tablename__ = "user_profiles"
 
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
     )
     region: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    timezone: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)  # <-- НОВОЕ
-    favorite_fish: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список
-    preferred_methods: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список
+    timezone: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    favorite_fish: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    preferred_methods: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     experience_level: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Детальные уведомления
+    weather_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    weather_notify_time: Mapped[str] = mapped_column(String(5), default="08:00", nullable=False)
+    fishing_reminders_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    fishing_reminder_time: Mapped[str] = mapped_column(String(5), default="08:00", nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="profile")
 
@@ -83,10 +89,6 @@ class UserProfile(Base, IDMixin, TimestampMixin):
 # ============================================================
 
 class UserConsent(Base, IDMixin):
-    """
-    Согласия пользователя. Храним историю: accepted/rejected/revoked.
-    Старые записи НЕ перезаписываются.
-    """
     __tablename__ = "user_consents"
 
     telegram_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
@@ -120,7 +122,6 @@ class UserConsent(Base, IDMixin):
 # ============================================================
 
 class Subscription(Base, IDMixin, TimestampMixin):
-    """Текущая подписка пользователя."""
     __tablename__ = "subscriptions"
 
     user_id: Mapped[int] = mapped_column(
@@ -146,7 +147,6 @@ class Subscription(Base, IDMixin, TimestampMixin):
 
 
 class Payment(Base, IDMixin, TimestampMixin):
-    """Платёж (ЮKassa или Telegram Stars)."""
     __tablename__ = "payments"
 
     user_id: Mapped[int] = mapped_column(
@@ -179,7 +179,6 @@ class Payment(Base, IDMixin, TimestampMixin):
 # ============================================================
 
 class AIUsage(Base, IDMixin):
-    """Учёт каждого AI-запроса (для лимитов и стоимости)."""
     __tablename__ = "ai_usage"
 
     user_id: Mapped[int] = mapped_column(
@@ -199,7 +198,6 @@ class AIUsage(Base, IDMixin):
 
 
 class AIConversation(Base, IDMixin, TimestampMixin):
-    """Диалог пользователя."""
     __tablename__ = "ai_conversations"
 
     user_id: Mapped[int] = mapped_column(
@@ -214,7 +212,6 @@ class AIConversation(Base, IDMixin, TimestampMixin):
 
 
 class AIMessage(Base, IDMixin):
-    """Сообщение в диалоге (user/assistant/system)."""
     __tablename__ = "ai_messages"
 
     conversation_id: Mapped[int] = mapped_column(
@@ -235,7 +232,6 @@ class AIMessage(Base, IDMixin):
 # ============================================================
 
 class FishingSession(Base, IDMixin, TimestampMixin):
-    """Запись о рыболовной поездке."""
     __tablename__ = "fishing_sessions"
 
     user_id: Mapped[int] = mapped_column(
@@ -258,7 +254,6 @@ class FishingSession(Base, IDMixin, TimestampMixin):
 
 
 class Catch(Base, IDMixin, TimestampMixin):
-    """Пойманная рыба в рамках сессии."""
     __tablename__ = "catches"
 
     session_id: Mapped[int] = mapped_column(
@@ -279,7 +274,6 @@ class Catch(Base, IDMixin, TimestampMixin):
 # ============================================================
 
 class FishSpecies(Base, IDMixin):
-    """Справочник видов рыб."""
     __tablename__ = "fish_species"
 
     name_ru: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
@@ -293,7 +287,6 @@ class FishSpecies(Base, IDMixin):
 # ============================================================
 
 class Advertiser(Base, IDMixin, TimestampMixin):
-    """Рекламодатель / магазин."""
     __tablename__ = "advertisers"
 
     name: Mapped[str] = mapped_column(String(256), nullable=False)
@@ -305,7 +298,6 @@ class Advertiser(Base, IDMixin, TimestampMixin):
 
 
 class AdCampaign(Base, IDMixin, TimestampMixin):
-    """Рекламная кампания."""
     __tablename__ = "ad_campaigns"
 
     advertiser_id: Mapped[int] = mapped_column(
@@ -326,7 +318,6 @@ class AdCampaign(Base, IDMixin, TimestampMixin):
 
 
 class AdClick(Base, IDMixin):
-    """Статистика переходов по рекламе."""
     __tablename__ = "ad_clicks"
 
     campaign_id: Mapped[int] = mapped_column(
@@ -345,7 +336,6 @@ class AdClick(Base, IDMixin):
 # ============================================================
 
 class PromptTemplate(Base, IDMixin, TimestampMixin):
-    """Версии системных промптов."""
     __tablename__ = "prompt_templates"
 
     name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
@@ -355,7 +345,6 @@ class PromptTemplate(Base, IDMixin, TimestampMixin):
 
 
 class Setting(Base, IDMixin, TimestampMixin):
-    """Ключ-значение настройки."""
     __tablename__ = "settings"
 
     key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)

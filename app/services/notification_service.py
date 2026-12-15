@@ -1,9 +1,9 @@
 """
 Сервис уведомлений:
-- Напоминание о рыбалке (за 1 день до даты из дневника).
-- Утренний прогноз погоды (по региону профиля).
-- Напоминание о подписке (за 3 дня до окончания PRO).
-Учитывает часовой пояс пользователя и флаг notifications_enabled.
+- Напоминание о рыбалке (за 1 день до даты из дневника, по времени пользователя).
+- Утренний прогноз погоды (по региону профиля, по времени пользователя).
+- Напоминание о подписке (за 3 дня до окончания PRO) — всегда включено.
+Учитывает часовой пояс, флаги и время из профиля.
 """
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 
 
 def _local_now(tz_name: str | None) -> datetime:
-    """Возвращает текущее время в часовом поясе пользователя (или UTC)."""
     try:
         from zoneinfo import ZoneInfo
         if tz_name:
@@ -36,7 +35,6 @@ def _local_now(tz_name: str | None) -> datetime:
 
 
 async def _get_users_with_notifications(session: AsyncSession) -> list[tuple[User, UserProfile]]:
-    """Пользователи с включёнными уведомлениями и не удалённые."""
     stmt = (
         select(User, UserProfile)
         .join(UserProfile, UserProfile.user_id == User.id)
@@ -55,20 +53,17 @@ async def _get_users_with_notifications(session: AsyncSession) -> list[tuple[Use
 # ============================================================
 
 async def send_fishing_reminders(bot: Bot) -> int:
-    """
-    За 1 день до даты рыбалки из дневника (в 08:00 по локальному времени).
-    Возвращает количество отправленных.
-    """
     sent = 0
     async with await db.get_session() as session:
         users = await _get_users_with_notifications(session)
         for user, profile in users:
+            if not profile.fishing_reminders_enabled:
+                continue
             local_now = _local_now(profile.timezone)
-            if local_now.hour != 8:
+            if local_now.strftime("%H:%M") != profile.fishing_reminder_time:
                 continue
 
             tomorrow_local = (local_now + timedelta(days=1)).date()
-            # Находим сессии на завтра (по локальной дате)
             stmt = (
                 select(FishingSession)
                 .where(FishingSession.user_id == user.id)
@@ -76,10 +71,10 @@ async def send_fishing_reminders(bot: Bot) -> int:
             )
             sessions = list((await session.execute(stmt)).scalars().all())
             for s in sessions:
-                # trip_date хранится в UTC; сравниваем даты с учётом TZ
-                trip_date_local = s.trip_date.astimezone(
-                    local_now.tzinfo
-                ).date() if s.trip_date.tzinfo else s.trip_date.date()
+                trip_date_local = (
+                    s.trip_date.astimezone(local_now.tzinfo).date()
+                    if s.trip_date.tzinfo else s.trip_date.date()
+                )
                 if trip_date_local != tomorrow_local:
                     continue
 
@@ -104,16 +99,14 @@ async def send_fishing_reminders(bot: Bot) -> int:
 # ============================================================
 
 async def send_morning_weather(bot: Bot) -> int:
-    """
-    Утром (08:00 по локальному времени) отправляет краткий прогноз
-    для региона из профиля, если он указан.
-    """
     sent = 0
     async with await db.get_session() as session:
         users = await _get_users_with_notifications(session)
         for user, profile in users:
+            if not profile.weather_notifications_enabled:
+                continue
             local_now = _local_now(profile.timezone)
-            if local_now.hour != 8:
+            if local_now.strftime("%H:%M") != profile.weather_notify_time:
                 continue
             if not profile.region:
                 continue
@@ -143,14 +136,10 @@ async def send_morning_weather(bot: Bot) -> int:
 
 
 # ============================================================
-# НАПОМИНАНИЕ О ПОДПИСКЕ
+# НАПОМИНАНИЕ О ПОДПИСКЕ (всегда включено)
 # ============================================================
 
 async def send_subscription_reminders(bot: Bot) -> int:
-    """
-    За 3 дня до окончания PRO — напоминание продлить.
-    Если подписка уже истекла — разовое уведомление о переходе на FREE.
-    """
     sent = 0
     now_utc = datetime.now(timezone.utc)
 
@@ -169,7 +158,7 @@ async def send_subscription_reminders(bot: Bot) -> int:
             if sub is None or sub.plan != PlanType.PRO:
                 continue
             if sub.expires_at is None:
-                continue  # бессрочный (белый список) — не уведомляем
+                continue
 
             days_left = (sub.expires_at - now_utc).days
             if days_left == 3:
@@ -187,7 +176,6 @@ async def send_subscription_reminders(bot: Bot) -> int:
                     logger.exception("Failed to send sub reminder to %s", user.telegram_id)
 
             elif sub.expires_at < now_utc and sub.status == SubscriptionStatus.ACTIVE:
-                # Подписка истекла — переводим на FREE и уведомляем
                 sub.plan = PlanType.FREE
                 sub.status = SubscriptionStatus.EXPIRED
                 text = (

@@ -1,7 +1,8 @@
 """
 Сервис пользователя: профиль, настройки, удаление данных (ТЗ п. 5.1),
 управление PRO-доступом (бессрочный белый список),
-статистика и расчёт стоимости GigaChat.
+статистика и расчёт стоимости GigaChat,
+детальные настройки уведомлений.
 """
 from __future__ import annotations
 
@@ -30,15 +31,13 @@ from app.database.models import (
 
 logger = logging.getLogger(__name__)
 
-# Тарифы GigaChat для ИП/юрлиц (синхронный режим), ₽ за 1000 токенов
-# Источник: https://developers.sber.ru/docs/ru/gigachat/tariffs/legal-tariffs
 PRICE_PER_1K_TOKENS = {
-    "GigaChat": 0.065,        # Lite
-    "GigaChat-2": 0.065,      # Lite
-    "GigaChat-Pro": 0.5,      # Pro
-    "GigaChat-2-Pro": 0.5,    # Pro
-    "GigaChat-Max": 0.65,     # Max
-    "GigaChat-2-Max": 0.65,   # Max
+    "GigaChat": 0.065,
+    "GigaChat-2": 0.065,
+    "GigaChat-Pro": 0.5,
+    "GigaChat-2-Pro": 0.5,
+    "GigaChat-Max": 0.65,
+    "GigaChat-2-Max": 0.65,
 }
 
 
@@ -104,6 +103,42 @@ async def toggle_notifications(session: AsyncSession, user_id: int) -> bool:
     return profile.notifications_enabled
 
 
+async def toggle_weather_notifications(session: AsyncSession, user_id: int) -> bool:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return False
+    profile.weather_notifications_enabled = not profile.weather_notifications_enabled
+    await session.flush()
+    return profile.weather_notifications_enabled
+
+
+async def set_weather_notify_time(session: AsyncSession, user_id: int, time_str: str) -> bool:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return False
+    profile.weather_notify_time = time_str
+    await session.flush()
+    return True
+
+
+async def toggle_fishing_reminders(session: AsyncSession, user_id: int) -> bool:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return False
+    profile.fishing_reminders_enabled = not profile.fishing_reminders_enabled
+    await session.flush()
+    return profile.fishing_reminders_enabled
+
+
+async def set_fishing_reminder_time(session: AsyncSession, user_id: int, time_str: str) -> bool:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return False
+    profile.fishing_reminder_time = time_str
+    await session.flush()
+    return True
+
+
 async def set_favorite_fish(session: AsyncSession, user_id: int, fish_list: list[str]) -> None:
     payload = json.dumps(fish_list, ensure_ascii=False)
     await session.execute(
@@ -118,14 +153,78 @@ async def set_preferred_methods(session: AsyncSession, user_id: int, methods: li
     )
 
 
+async def add_favorite_fish(session: AsyncSession, user_id: int, fish: str) -> list[str]:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.favorite_fish:
+        try:
+            current = json.loads(profile.favorite_fish)
+        except Exception:
+            current = []
+    if fish not in current:
+        current.append(fish)
+    profile.favorite_fish = json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
+async def remove_favorite_fish(session: AsyncSession, user_id: int, fish: str) -> list[str]:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.favorite_fish:
+        try:
+            current = json.loads(profile.favorite_fish)
+        except Exception:
+            current = []
+    current = [f for f in current if f != fish]
+    profile.favorite_fish = json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
+async def add_preferred_method(session: AsyncSession, user_id: int, method: str) -> list[str]:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.preferred_methods:
+        try:
+            current = json.loads(profile.preferred_methods)
+        except Exception:
+            current = []
+    if method not in current:
+        current.append(method)
+    profile.preferred_methods = json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
+async def remove_preferred_method(session: AsyncSession, user_id: int, method: str) -> list[str]:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.preferred_methods:
+        try:
+            current = json.loads(profile.preferred_methods)
+        except Exception:
+            current = []
+    current = [m for m in current if m != method]
+    profile.preferred_methods = json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
 # ============================================================
-# УДАЛЕНИЕ ВСЕХ ДАННЫХ (ТЗ п. 5.1)
+# УДАЛЕНИЕ ВСЕХ ДАННЫХ
 # ============================================================
 
 async def delete_all_user_data(session: AsyncSession, telegram_id: int) -> dict[str, int]:
-    """Реальное удаление данных пользователя из всех таблиц."""
     stats: dict[str, int] = {}
-
     user = await get_user(session, telegram_id)
     if user is not None:
         user_id = user.id
@@ -167,13 +266,8 @@ async def delete_all_user_data(session: AsyncSession, telegram_id: int) -> dict[
 # ============================================================
 
 async def grant_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> bool:
-    """
-    Выдаёт PRO навсегда (белый список).
-    expires_at = None означает бессрочно.
-    """
     user = await get_user(session, telegram_id)
     if user is None:
-        logger.warning("grant_pro: user not found by telegram_id=%s", telegram_id)
         return False
 
     sub = await get_subscription(session, user.id)
@@ -188,23 +282,19 @@ async def grant_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> b
 
     sub.plan = PlanType.PRO
     sub.status = SubscriptionStatus.ACTIVE
-    sub.expires_at = None  # Бессрочно
+    sub.expires_at = None
     await session.flush()
     logger.info("grant_pro (forever): telegram_id=%s", telegram_id)
     return True
 
 
 async def revoke_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> bool:
-    """Забирает PRO (переводит на FREE) по Telegram ID."""
     user = await get_user(session, telegram_id)
     if user is None:
-        logger.warning("revoke_pro: user not found by telegram_id=%s", telegram_id)
         return False
-
     sub = await get_subscription(session, user.id)
     if sub is None:
         return False
-
     sub.plan = PlanType.FREE
     sub.expires_at = None
     await session.flush()
@@ -213,7 +303,6 @@ async def revoke_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> 
 
 
 async def get_all_pro_users(session: AsyncSession) -> list[User]:
-    """Список всех пользователей с активным PRO (бессрочным или не истёкшим)."""
     now = datetime.now(timezone.utc)
     stmt = (
         select(User)
@@ -235,18 +324,10 @@ async def get_all_pro_users(session: AsyncSession) -> list[User]:
 # ============================================================
 
 async def get_user_stats(session: AsyncSession, telegram_id: int) -> dict:
-    """
-    Детальная статистика по пользователю:
-    - всего запросов (успешных/неуспешных)
-    - суммарные токены (in/out)
-    - приблизительная стоимость в рублях
-    - последние 10 запросов
-    """
     user = await get_user(session, telegram_id)
     if not user:
         return {}
 
-    # Запросы и токены (используем case, а не func.case)
     usage_stmt = select(
         func.count(AIUsage.id),
         func.sum(case((AIUsage.success.is_(True), 1), else_=0)),
@@ -260,11 +341,9 @@ async def get_user_stats(session: AsyncSession, telegram_id: int) -> dict:
     tokens_out = row[3] or 0
     total_tokens = tokens_in + tokens_out
 
-    # Стоимость (по тарифу Pro: 0.5 ₽/1K токенов)
     price_per_1k = PRICE_PER_1K_TOKENS.get("GigaChat-Pro", 0.5)
     cost_rub = (total_tokens / 1000) * price_per_1k
 
-    # Последние 10 запросов
     recent_stmt = (
         select(AIUsage)
         .where(AIUsage.user_id == user.id)
@@ -286,7 +365,6 @@ async def get_user_stats(session: AsyncSession, telegram_id: int) -> dict:
 
 
 async def get_global_stats(session: AsyncSession) -> dict:
-    """Общая статистика по боту."""
     total_users = (
         await session.execute(select(func.count(User.id)).where(User.is_deleted.is_(False)))
     ).scalar() or 0
@@ -324,79 +402,9 @@ async def get_global_stats(session: AsyncSession) -> dict:
         "today_requests": today_requests,
         "total_tokens": total_tokens,
     }
-import json as _json
-
-
-async def add_favorite_fish(session: AsyncSession, user_id: int, fish: str) -> list[str]:
-    """Добавляет рыбу в список любимых. Возвращает обновлённый список."""
-    profile = await get_profile(session, user_id)
-    if profile is None:
-        return []
-    current: list[str] = []
-    if profile.favorite_fish:
-        try:
-            current = _json.loads(profile.favorite_fish)
-        except Exception:
-            current = []
-    if fish not in current:
-        current.append(fish)
-    profile.favorite_fish = _json.dumps(current, ensure_ascii=False)
-    await session.flush()
-    return current
-
-
-async def remove_favorite_fish(session: AsyncSession, user_id: int, fish: str) -> list[str]:
-    profile = await get_profile(session, user_id)
-    if profile is None:
-        return []
-    current: list[str] = []
-    if profile.favorite_fish:
-        try:
-            current = _json.loads(profile.favorite_fish)
-        except Exception:
-            current = []
-    current = [f for f in current if f != fish]
-    profile.favorite_fish = _json.dumps(current, ensure_ascii=False)
-    await session.flush()
-    return current
-
-
-async def add_preferred_method(session: AsyncSession, user_id: int, method: str) -> list[str]:
-    profile = await get_profile(session, user_id)
-    if profile is None:
-        return []
-    current: list[str] = []
-    if profile.preferred_methods:
-        try:
-            current = _json.loads(profile.preferred_methods)
-        except Exception:
-            current = []
-    if method not in current:
-        current.append(method)
-    profile.preferred_methods = _json.dumps(current, ensure_ascii=False)
-    await session.flush()
-    return current
-
-
-async def remove_preferred_method(session: AsyncSession, user_id: int, method: str) -> list[str]:
-    profile = await get_profile(session, user_id)
-    if profile is None:
-        return []
-    current: list[str] = []
-    if profile.preferred_methods:
-        try:
-            current = _json.loads(profile.preferred_methods)
-        except Exception:
-            current = []
-    current = [m for m in current if m != method]
-    profile.preferred_methods = _json.dumps(current, ensure_ascii=False)
-    await session.flush()
-    return current
 
 
 async def get_payments(session: AsyncSession, user_id: int, limit: int = 20) -> list:
-    """История платежей пользователя."""
-    from app.database.models import Payment
     stmt = (
         select(Payment)
         .where(Payment.user_id == user_id)

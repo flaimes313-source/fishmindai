@@ -1,6 +1,6 @@
 """
 Профиль пользователя: просмотр, редактирование (регион, часовой пояс,
-рыба, способы ловли, опыт, уведомления), тарифы, платежи, удаление.
+рыба, способы ловли, опыт), детальные уведомления, тарифы, платежи, удаление.
 """
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from app.keyboards.profile import (
     experience_kb,
     fish_kb,
     methods_kb,
+    notifications_kb,
+    notify_time_kb,
     payments_back_kb,
     profile_kb,
     tariffs_kb,
@@ -36,8 +38,12 @@ from app.services.user_service import (
     remove_favorite_fish,
     remove_preferred_method,
     set_experience,
+    set_fishing_reminder_time,
     set_region,
+    set_weather_notify_time,
+    toggle_fishing_reminders,
     toggle_notifications,
+    toggle_weather_notifications,
 )
 
 
@@ -95,10 +101,6 @@ def _format_profile(user, profile, subscription) -> str:
     if plan == PlanType.FREE.value:
         bonus_line = "\n🎁 При первой покупке PRO — 14 дней в подарок"
 
-    notif_line = f"🔔 Уведомления: {notif}"
-    if profile and profile.notifications_enabled:
-        notif_line += "\n   (напоминания о рыбалке, прогноз погоды, подписка)"
-
     return (
         f"{TEXTS['profile_title']}\n\n"
         f"🆔 Telegram ID: <code>{user.telegram_id}</code>\n"
@@ -109,7 +111,7 @@ def _format_profile(user, profile, subscription) -> str:
         f"🐟 Любимые рыбы: {fish_str}\n"
         f"🎣 Способы ловли: {methods_str}\n"
         f"📊 Опыт: {exp}\n"
-        f"{notif_line}\n\n"
+        f"🔔 Уведомления: {notif}\n\n"
         f"⭐ Тариф: <b>{plan_label}</b>\n"
         f"📆 Действует до: {expires}"
         f"{bonus_line}"
@@ -154,18 +156,104 @@ async def cb_back(call: CallbackQuery, session: AsyncSession) -> None:
     await call.answer()
 
 
-@router.callback_query(F.data == "profile:toggle_notifications")
-async def cb_toggle_notifications(call: CallbackQuery, session: AsyncSession) -> None:
+# ---------- Детальные уведомления ----------
+@router.callback_query(F.data == "profile:notif:menu")
+async def cb_notif_menu(call: CallbackQuery, session: AsyncSession) -> None:
     user = await get_user(session, call.from_user.id)
-    if user is None:
-        await call.answer("Пользователь не найден", show_alert=True); return
-    new_value = await toggle_notifications(session, user.id)
-    await call.answer(
-        "🔔 Уведомления включены" if new_value else "🔕 Уведомления выключены"
-    )
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
     profile = await get_profile(session, user.id)
-    subscription = await get_subscription(session, user.id)
-    await _safe_edit(call, _format_profile(user, profile, subscription), profile_kb())
+    if not profile:
+        await call.answer("Профиль не найден", show_alert=True); return
+
+    text = (
+        "🔔 <b>Настройки уведомлений</b>\n\n"
+        "Здесь вы можете включать и отключать отдельные типы уведомлений "
+        "и выбирать время их отправки.\n\n"
+        f"🌤 Погода: {'вкл' if profile.weather_notifications_enabled else 'выкл'} "
+        f"(в {profile.weather_notify_time})\n"
+        f"📔 Напоминания о рыбалке: {'вкл' if profile.fishing_reminders_enabled else 'выкл'} "
+        f"(в {profile.fishing_reminder_time})\n"
+        "⏳ Окончание подписки: всегда вкл"
+    )
+    await _safe_edit(call, text, notifications_kb(profile))
+    await call.answer()
+
+
+@router.callback_query(F.data == "profile:notif:weather_toggle")
+async def cb_notif_weather_toggle(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    new_val = await toggle_weather_notifications(session, user.id)
+    await call.answer("🌤 Погода: вкл" if new_val else "🌤 Погода: выкл")
+    profile = await get_profile(session, user.id)
+    await cb_notif_menu(call, session)
+
+
+@router.callback_query(F.data == "profile:notif:weather_time")
+async def cb_notif_weather_time(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    profile = await get_profile(session, user.id)
+    await _safe_edit(
+        call,
+        "🌤 Выберите время отправки прогноза погоды:",
+        notify_time_kb("weather", profile.weather_notify_time),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("profile:notif:weather_time:"))
+async def cb_notif_weather_time_set(call: CallbackQuery, session: AsyncSession) -> None:
+    time_str = call.data.split(":")[-1]
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    await set_weather_notify_time(session, user.id, time_str)
+    await call.answer(f"Время погоды: {time_str}")
+    await cb_notif_menu(call, session)
+
+
+@router.callback_query(F.data == "profile:notif:fishing_toggle")
+async def cb_notif_fishing_toggle(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    new_val = await toggle_fishing_reminders(session, user.id)
+    await call.answer("📔 Рыбалка: вкл" if new_val else "📔 Рыбалка: выкл")
+    await cb_notif_menu(call, session)
+
+
+@router.callback_query(F.data == "profile:notif:fishing_time")
+async def cb_notif_fishing_time(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    profile = await get_profile(session, user.id)
+    await _safe_edit(
+        call,
+        "📔 Выберите время напоминаний о рыбалке:",
+        notify_time_kb("fishing", profile.fishing_reminder_time),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("profile:notif:fishing_time:"))
+async def cb_notif_fishing_time_set(call: CallbackQuery, session: AsyncSession) -> None:
+    time_str = call.data.split(":")[-1]
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    await set_fishing_reminder_time(session, user.id, time_str)
+    await call.answer(f"Время рыбалки: {time_str}")
+    await cb_notif_menu(call, session)
+
+
+@router.callback_query(F.data == "profile:notif:sub_info")
+async def cb_notif_sub_info(call: CallbackQuery) -> None:
+    await call.answer("Уведомления об окончании подписки включены всегда", show_alert=True)
 
 
 # ---------- Регион ----------
