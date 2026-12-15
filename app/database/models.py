@@ -38,7 +38,6 @@ class User(Base, IDMixin, TimestampMixin):
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
-    # Связи
     profile: Mapped[Optional["UserProfile"]] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"
     )
@@ -63,16 +62,17 @@ class User(Base, IDMixin, TimestampMixin):
 
 
 class UserProfile(Base, IDMixin, TimestampMixin):
-    """Профиль пользователя (регион, опыт, предпочтения)."""
+    """Профиль пользователя (регион, опыт, предпочтения, часовой пояс)."""
     __tablename__ = "user_profiles"
 
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
     )
     region: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    timezone: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)  # <-- НОВОЕ
     favorite_fish: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список
     preferred_methods: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список
-    experience_level: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # novice/amateur/pro
+    experience_level: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="profile")
@@ -185,7 +185,7 @@ class AIUsage(Base, IDMixin):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    kind: Mapped[str] = mapped_column(String(32), nullable=False)  # text/photo/forecast
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
     scenario: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     tokens_in: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     tokens_out: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -199,7 +199,7 @@ class AIUsage(Base, IDMixin):
 
 
 class AIConversation(Base, IDMixin, TimestampMixin):
-    """Диалог пользователя (один чат = один conversation)."""
+    """Диалог пользователя."""
     __tablename__ = "ai_conversations"
 
     user_id: Mapped[int] = mapped_column(
@@ -214,13 +214,13 @@ class AIConversation(Base, IDMixin, TimestampMixin):
 
 
 class AIMessage(Base, IDMixin):
-    """Сообщение в диалоге (user/assistant)."""
+    """Сообщение в диалоге (user/assistant/system)."""
     __tablename__ = "ai_messages"
 
     conversation_id: Mapped[int] = mapped_column(
         ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False
     )
-    role: Mapped[str] = mapped_column(String(16), nullable=False)  # user/assistant/system
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     file_id: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -299,13 +299,13 @@ class Advertiser(Base, IDMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     website_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     logo_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
-    logo_file_id: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)  # <-- НОВОЕ
+    logo_file_id: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
 class AdCampaign(Base, IDMixin, TimestampMixin):
-    """Рекламная кампания (ссылка + категории + срок + ключевые слова)."""
+    """Рекламная кампания."""
     __tablename__ = "ad_campaigns"
 
     advertiser_id: Mapped[int] = mapped_column(
@@ -313,8 +313,8 @@ class AdCampaign(Base, IDMixin, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     ad_url: Mapped[str] = mapped_column(String(512), nullable=False)
-    keywords: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # <-- НОВОЕ (JSON-список)
-    categories: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-список (на будущее)
+    keywords: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    categories: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     starts_at: Mapped[Optional[datetime]] = mapped_column(

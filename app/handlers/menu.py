@@ -9,8 +9,6 @@ from aiogram import F, Router
 from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import TEXTS
-
 
 logger = logging.getLogger(__name__)
 router = Router(name="menu")
@@ -48,9 +46,3 @@ async def menu_history(message: Message, session: AsyncSession) -> None:
 @router.message(F.text == "⭐ Тарифы")
 async def menu_tariffs(message: Message, session: AsyncSession) -> None:
     await message.answer("⭐ Раздел тарифов появится после подключения оплаты.")
-
-
-@router.message(F.text == "🛟 Поддержка")
-async def menu_support(message: Message) -> None:
-    # Обработчик в support.py (FSM). Здесь не перехватываем.
-    pass
