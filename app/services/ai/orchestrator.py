@@ -2,7 +2,9 @@
 Оркестратор AI.
 - Гибкая логика для справочных вопросов и прогнозов.
 - Извлечение места: явные названия, алиасы, приоритет текущего текста.
-- Контекст: если пользователь пишет только дату («Завтра»), место берём из истории.
+- Контекст: история передаётся ТОЛЬКО если это уточнение/продолжение,
+  а не новый самостоятельный вопрос. Короткие общие фразы («хочу на рыбалку»)
+  не должны цеплять старую тему (карп).
 """
 from __future__ import annotations
 
@@ -38,7 +40,7 @@ _FORECAST_KEYWORDS = [
     "завтра", "сегодня", "послезавтра", "прогноз", "клёв", "клев",
     "поеду", "еду", "планирую", "собираюсь", "выезд", "поездка",
     "что посоветуешь", "как подготовиться", "на какую дату",
-    "на рыбалку", "на рыбалке",
+    "на рыбалку", "на рыбалке", "хочу на рыбалку", "недалеко от дома",
 ]
 
 _REFERENCE_KEYWORDS = [
@@ -47,7 +49,21 @@ _REFERENCE_KEYWORDS = [
     "распространена", "распространение",
 ]
 
-# Явные названия мест (для быстрого извлечения)
+# Слова-указатели на продолжение предыдущей темы
+_CONTINUATION_MARKERS = [
+    "а он", "а она", "а оно", "а они", "а что с ним", "а как с ним",
+    "а если там", "а в нём", "а в нем", "а про него", "а про неё",
+    "а про нее", "а на него", "а на неё", "а на нее", "подробнее",
+    "расскажи ещё", "расскажи еще", "продолжи", "а что ещё", "а что еще",
+    "а ещё", "а еще", "и что", "а дальше", "тогда",
+]
+
+# Признаки самостоятельного нового вопроса
+_STANDALONE_HINTS = [
+    "хочу", "планирую", "собираюсь", "поеду", "еду",
+    "подскажи", "посоветуй", "расскажи про",
+]
+
 _KNOWN_PLACES = [
     "санкт-петербург", "санкт петербург", "спб", "питер", "питере",
     "москва", "москве", "мск", "карелия", "карелии", "карелию",
@@ -72,6 +88,42 @@ def _wants_forecast(text: str) -> bool:
     return False
 
 
+def _is_continuation(text: str) -> bool:
+    """Является ли запрос продолжением предыдущей темы."""
+    low = text.lower().strip()
+    if low in _RELATIVE_DATES:
+        return True
+    if any(marker in low for marker in _CONTINUATION_MARKERS):
+        return True
+    return False
+
+
+def _is_standalone(text: str) -> bool:
+    """Явно новый самостоятельный вопрос."""
+    low = text.lower()
+    return any(h in low for h in _STANDALONE_HINTS)
+
+
+def _should_pass_history(text: str, is_reference: bool) -> bool:
+    """
+    История передаётся только если:
+    - это не справочный вопрос, И
+    - запрос короткий (уточнение вроде «Завтра») ИЛИ содержит маркеры продолжения,
+    - и не является явно новым самостоятельным вопросом.
+    """
+    if is_reference:
+        return False
+    if _is_standalone(text):
+        return False
+    if _is_continuation(text):
+        return True
+    # Короткий запрос (1–3 слова) — считаем уточнением
+    words = [w for w in re.split(r"\s+", text.strip()) if w]
+    if len(words) <= 3:
+        return True
+    return False
+
+
 def _extract_date(text: str) -> Optional[str]:
     lowered = text.lower()
     for word, offset in _RELATIVE_DATES.items():
@@ -92,20 +144,12 @@ def _extract_date(text: str) -> Optional[str]:
 
 
 def _extract_location_candidates(text: str) -> list[str]:
-    """
-    Извлекает кандидатов места:
-    1) Явные известные названия (Питер, СПб, Карелия...).
-    2) После предлогов «под/в/на» — но не длиннее 3 слов.
-    """
     candidates: list[str] = []
     low = text.lower()
-
-    # 1. Явные названия
     for place in _KNOWN_PLACES:
         if place in low:
             candidates.append(place)
 
-    # 2. После предлогов (максимум 3 слова, не захватывая глаголы)
     pattern = r"(?:под|в|на|около|возле|рядом с)\s+([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+){0,2})"
     ignore = {
         "рыбалку", "рыбалка", "реку", "озеро", "водоём", "водоем",
@@ -116,7 +160,6 @@ def _extract_location_candidates(text: str) -> list[str]:
         if c.lower() not in ignore:
             candidates.append(c)
 
-    # Уникальные
     seen: set[str] = set()
     result: list[str] = []
     for c in candidates:
@@ -142,17 +185,12 @@ async def _resolve_location_from_text(text: str) -> Optional[GeoLocation]:
 async def _resolve_location(
     text: str, profile: Optional[UserProfile], history: Optional[list[dict[str, str]]] = None
 ) -> Optional[GeoLocation]:
-    """
-    Приоритет:
-    1) Явно в текущем тексте.
-    2) В истории (если пользователь отвечает коротко, например «Завтра»).
-    3) Регион из профиля.
-    """
     loc = await _resolve_location_from_text(text)
     if loc is not None:
         return loc
 
-    if history:
+    # История — только если запрос похож на уточнение
+    if history and _is_continuation(text):
         for msg in reversed(history):
             content = msg.get("content", "")
             if not content:
@@ -265,7 +303,8 @@ async def process_text(
 
     messages: list[dict] = [{"role": "system", "content": system}]
 
-    if history and not is_reference:
+    # История — только если это уточнение/продолжение и не справочный вопрос
+    if history and _should_pass_history(text, is_reference):
         clean_history = [
             msg for msg in history
             if not any(fake in msg.get("content", "").lower() for fake in _FAKE_PLACES)
