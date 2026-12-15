@@ -1,7 +1,6 @@
 """
 Конфигурация приложения FishMind AI.
 Все значения читаются из переменных окружения (файл .env).
-Используется pydantic-settings с валидацией типов.
 """
 from __future__ import annotations
 
@@ -16,8 +15,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
-    """Главный объект конфигурации."""
-
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",
@@ -47,9 +44,7 @@ class Settings(BaseSettings):
     personal_data_consent_url: str = Field(
         default="https://example.ru/consent", alias="PERSONAL_DATA_CONSENT_URL"
     )
-    privacy_policy_version: str = Field(
-        default="1.0", alias="PRIVACY_POLICY_VERSION"
-    )
+    privacy_policy_version: str = Field(default="1.0", alias="PRIVACY_POLICY_VERSION")
     personal_data_consent_version: str = Field(
         default="1.0", alias="PERSONAL_DATA_CONSENT_VERSION"
     )
@@ -89,17 +84,28 @@ class Settings(BaseSettings):
     pro_duration_days: int = Field(default=30, alias="PRO_DURATION_DAYS")
     first_purchase_bonus_days: int = Field(default=14, alias="FIRST_PURCHASE_BONUS_DAYS")
 
+    # PRO на 180 дней
+    pro_6m_price_rub: int = Field(default=2500, alias="PRO_6M_PRICE_RUB")
+    pro_6m_duration_days: int = Field(default=180, alias="PRO_6M_DURATION_DAYS")
+    first_purchase_bonus_6m_days: int = Field(
+        default=30, alias="FIRST_PURCHASE_BONUS_6M_DAYS"
+    )
+
     # ---------- Лимиты FREE ----------
     free_ai_requests_per_day: int = Field(default=2, alias="FREE_AI_REQUESTS_PER_DAY")
     free_forecasts_per_day: int = Field(default=1, alias="FREE_FORECASTS_PER_DAY")
-    free_photo_analyses_per_day: int = Field(default=1, alias="FREE_PHOTO_ANALYSES_PER_DAY")
+    free_photo_analyses_per_day: int = Field(
+        default=1, alias="FREE_PHOTO_ANALYSES_PER_DAY"
+    )
 
     # ---------- Лимиты PRO ----------
     pro_ai_requests_per_day: int = Field(default=30, alias="PRO_AI_REQUESTS_PER_DAY")
     pro_forecasts_per_day: int = Field(default=10, alias="PRO_FORECASTS_PER_DAY")
-    pro_photo_analyses_per_day: int = Field(default=10, alias="PRO_PHOTO_ANALYSES_PER_DAY")
+    pro_photo_analyses_per_day: int = Field(
+        default=10, alias="PRO_PHOTO_ANALYSES_PER_DAY"
+    )
 
-    # ---------- Telegram Stars (заготовка) ----------
+    # ---------- Telegram Stars ----------
     stars_price_pro: int = Field(default=250, alias="STARS_PRICE_PRO")
 
     # ---------- ЮKassa ----------
@@ -126,7 +132,6 @@ class Settings(BaseSettings):
     @computed_field  # type: ignore[misc]
     @property
     def database_url(self) -> str:
-        """Полный DSN для SQLAlchemy (asyncpg)."""
         if self.db_url:
             return self.db_url
         return (
@@ -137,7 +142,6 @@ class Settings(BaseSettings):
     @computed_field  # type: ignore[misc]
     @property
     def admin_ids(self) -> list[int]:
-        """Список Telegram ID админов."""
         if not self.admin_telegram_ids.strip():
             return []
         return [
@@ -156,5 +160,4 @@ class Settings(BaseSettings):
         return v
 
 
-# Синглтон-экземпляр настроек
 settings = Settings()  # type: ignore[call-arg]

@@ -1,7 +1,5 @@
 """
-Константы, enum-ы и дефолтные тексты FishMind AI.
-Тексты в БД (prompt_templates, settings) могут переопределять эти значения,
-но эти — используются как fallback и как значения по умолчанию.
+Константы, enum-ы, дефолтные тексты и тарифные параметры FishMind AI.
 """
 from __future__ import annotations
 
@@ -13,7 +11,6 @@ from enum import Enum
 # ============================================================
 
 class ConsentType(str, Enum):
-    """Тип согласия (на будущее — можно расширять)."""
     PERSONAL_DATA = "personal_data"
     MARKETING = "marketing"
 
@@ -27,7 +24,7 @@ class ConsentStatus(str, Enum):
 class PlanType(str, Enum):
     FREE = "free"
     PRO = "pro"
-    # Задел на будущее по сводному документу
+    PRO_6M = "pro_6m"
     PREMIUM = "premium"
 
 
@@ -51,7 +48,6 @@ class PaymentStatus(str, Enum):
 
 
 class AIScenario(str, Enum):
-    """Сценарии AI-оркестратора (по ТЗ и сводному документу)."""
     FISHING_EXPERT = "fishing_expert"
     TACKLE_EXPERT = "tackle_expert"
     SHOPPING_EXPERT = "shopping_expert"
@@ -62,41 +58,52 @@ class AIScenario(str, Enum):
 
 
 class AIRequestKind(str, Enum):
-    """Тип AI-запроса для учёта лимитов."""
     TEXT = "text"
     PHOTO = "photo"
     FORECAST = "forecast"
 
 
 # ============================================================
-# ЛИМИТЫ (fallback, если в БД не переопределены)
+# ЛИМИТЫ
 # ============================================================
 
 DEFAULT_LIMITS: dict[str, dict[str, int]] = {
-    PlanType.FREE.value: {
-        "ai_requests": 2,
-        "forecasts": 1,
-        "photo_analyses": 1,
-    },
-    PlanType.PRO.value: {
-        "ai_requests": 30,
-        "forecasts": 10,
-        "photo_analyses": 10,
-    },
-    PlanType.PREMIUM.value: {
-        "ai_requests": 100,
-        "forecasts": 30,
-        "photo_analyses": 30,
-    },
+    PlanType.FREE.value: {"ai_requests": 2, "forecasts": 1, "photo_analyses": 1},
+    PlanType.PRO.value: {"ai_requests": 30, "forecasts": 10, "photo_analyses": 10},
+    PlanType.PRO_6M.value: {"ai_requests": 30, "forecasts": 10, "photo_analyses": 10},
+    PlanType.PREMIUM.value: {"ai_requests": 100, "forecasts": 30, "photo_analyses": 30},
 }
 
 
 # ============================================================
-# ДЕФОЛТНЫЕ ТЕКСТЫ (могут переопределяться из БД)
+# ТАРИФЫ И БОНУСЫ
+# ============================================================
+
+PRO_30D_PRICE = 499
+PRO_30D_DAYS = 30
+PRO_30D_BONUS_FIRST = 14
+
+PRO_180D_PRICE = 2500
+PRO_180D_DAYS = 180
+PRO_180D_BONUS_FIRST = 30
+
+
+def calc_6m_discount() -> tuple[int, float]:
+    """
+    Выгода тарифа 180 дней относительно 6 × 30 дней.
+    Возвращает (выгода в рублях, выгода в процентах).
+    """
+    full = PRO_30D_PRICE * 6
+    save = full - PRO_180D_PRICE
+    pct = round(save / full * 100, 1) if full else 0.0
+    return save, pct
+
+
+# ============================================================
+# ДЕФОЛТНЫЕ ТЕКСТЫ
 # ============================================================
 
 TEXTS: dict[str, str] = {
-    # ---------- Согласие ----------
     "consent_intro": (
         "🎣 <b>Добро пожаловать в FishMind AI!</b>\n\n"
         "Для работы сервиса нам необходимо обрабатывать персональные "
@@ -107,8 +114,7 @@ TEXTS: dict[str, str] = {
         "• ведения рыболовного дневника;\n"
         "• управления подпиской и платежами;\n"
         "• работы службы поддержки.\n\n"
-        "Перед продолжением ознакомьтесь с документами "
-        "(кнопки ниже)."
+        "Перед продолжением ознакомьтесь с документами (кнопки ниже)."
     ),
     "consent_rejected": (
         "Без согласия на обработку персональных данных мы не можем "
@@ -119,29 +125,19 @@ TEXTS: dict[str, str] = {
         "✅ Спасибо! Согласие принято.\n\n"
         "Теперь вы можете пользоваться FishMind AI."
     ),
-
-    # ---------- Меню ----------
     "menu_main": (
         "🎣 <b>FishMind AI</b>\n"
         "<i>Ваш персональный AI-помощник для рыбалки</i>\n\n"
         "Просто напишите сообщение или отправьте фото — "
         "я помогу с подготовкой, снастями, тактикой и не только."
     ),
-
-    # ---------- Ошибки ----------
-    "error_generic": (
-        "😔 Что-то пошло не так. Попробуйте позже."
-    ),
-    "error_ai_unavailable": (
-        "⚠️ AI-сервис временно недоступен. Попробуйте позже."
-    ),
+    "error_generic": "😔 Что-то пошло не так. Попробуйте позже.",
+    "error_ai_unavailable": "⚠️ AI-сервис временно недоступен. Попробуйте позже.",
     "error_limit_reached": (
         "⏳ Лимит запросов на сегодня исчерпан.\n"
         "Лимит обновится в 00:00 по московскому времени, "
         "или оформите PRO-подписку для увеличения лимита."
     ),
-
-    # ---------- Профиль ----------
     "profile_title": "👤 <b>Ваш профиль</b>",
     "profile_delete_confirm": (
         "⚠️ <b>Вы действительно хотите удалить все данные FishMind AI?</b>\n\n"
@@ -157,27 +153,25 @@ TEXTS: dict[str, str] = {
         "✅ Все ваши данные удалены.\n"
         "Если захотите вернуться — нажмите /start."
     ),
-
-    # ---------- Поддержка ----------
     "support_text": (
         "🛟 <b>Поддержка</b>\n\n"
         "Напишите ваш вопрос — администратор свяжется с вами."
     ),
-
-    # ---------- Тарифы ----------
     "tariff_free_title": "🆓 <b>Тариф FREE</b>\n\n0 ₽",
     "tariff_pro_title": "⭐ <b>Тариф PRO</b>\n\n499 ₽ / 30 дней",
 }
 
 
 # ============================================================
-# ВЕРСИИ ДОКУМЕНТОВ (на момент написания кода)
+# ВЕРСИИ ДОКУМЕНТОВ
 # ============================================================
 
 CURRENT_PRIVACY_POLICY_VERSION = "1.0"
 CURRENT_PERSONAL_DATA_CONSENT_VERSION = "1.0"
+
+
 # ============================================================
-# ЧАСОВЫЕ ПОЯСА (Россия + СНГ)
+# ЧАСОВЫЕ ПОЯСА
 # ============================================================
 
 TIMEZONES: list[tuple[str, str]] = [

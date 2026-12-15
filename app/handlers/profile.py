@@ -1,6 +1,6 @@
 """
 Профиль пользователя: просмотр, редактирование (регион, часовой пояс,
-рыба, способы ловли, опыт, уведомления), тарифы, платежи, удаление данных.
+рыба, способы ловли, опыт, уведомления), тарифы, платежи, удаление.
 """
 from __future__ import annotations
 
@@ -13,10 +13,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import DEFAULT_TIMEZONE, PlanType, TEXTS
+from app.constants import PlanType, TEXTS, calc_6m_discount
 from app.keyboards.profile import (
-    FISH_OPTIONS,
-    METHOD_OPTIONS,
     back_to_profile_kb,
     delete_confirm_kb,
     experience_kb,
@@ -86,12 +84,16 @@ def _format_profile(user, profile, subscription) -> str:
     methods_str = ", ".join(methods) if methods else "не указаны"
 
     plan = subscription.plan.value if subscription else "free"
-    plan_label = "PRO" if plan == PlanType.PRO.value else "FREE"
+    plan_label = "PRO" if plan.startswith("pro") else "FREE"
     expires = "—"
     if subscription and subscription.expires_at:
         expires = subscription.expires_at.strftime("%d.%m.%Y")
-    elif subscription and plan == PlanType.PRO.value:
+    elif subscription and plan.startswith("pro"):
         expires = "бессрочно"
+
+    bonus_line = ""
+    if plan == PlanType.FREE.value:
+        bonus_line = "\n🎁 При первой покупке PRO — 14 дней в подарок"
 
     return (
         f"{TEXTS['profile_title']}\n\n"
@@ -106,6 +108,7 @@ def _format_profile(user, profile, subscription) -> str:
         f"🔔 Уведомления: {notif}\n\n"
         f"⭐ Тариф: <b>{plan_label}</b>\n"
         f"📆 Действует до: {expires}"
+        f"{bonus_line}"
     )
 
 
@@ -311,12 +314,14 @@ async def cb_tariff(call: CallbackQuery, session: AsyncSession) -> None:
         await call.answer("Нажмите /start", show_alert=True); return
     sub = await get_subscription(session, user.id)
     plan = sub.plan.value if sub else "free"
-    plan_label = "PRO" if plan == PlanType.PRO.value else "FREE"
+    plan_label = "PRO" if plan.startswith("pro") else "FREE"
     expires = "—"
     if sub and sub.expires_at:
         expires = sub.expires_at.strftime("%d.%m.%Y")
-    elif sub and plan == PlanType.PRO.value:
+    elif sub and plan.startswith("pro"):
         expires = "бессрочно"
+
+    save, pct = calc_6m_discount()
 
     text = (
         f"⭐ <b>Ваш тариф: {plan_label}</b>\n"
@@ -325,12 +330,16 @@ async def cb_tariff(call: CallbackQuery, session: AsyncSession) -> None:
         f"• 2 AI-запроса в день\n"
         f"• 1 прогноз в день\n"
         f"• 1 фотоанализ в день\n\n"
-        f"<b>PRO (499 ₽ / 30 дней):</b>\n"
+        f"<b>PRO 30 дней — 499 ₽:</b>\n"
         f"• 30 AI-запросов в день\n"
         f"• 10 прогнозов в день\n"
         f"• 10 фотоанализов в день\n"
         f"• Расширенные рекомендации\n"
-        f"• Приоритетный доступ\n\n"
+        f"🎁 <b>При первой покупке +14 дней в подарок</b> (итого 44 дня)\n\n"
+        f"<b>PRO 180 дней — 2500 ₽:</b>\n"
+        f"• Всё из PRO 30 дней\n"
+        f"• Выгода <b>{save} ₽ (≈{pct}%)</b> относительно 6 месяцев по 499 ₽\n"
+        f"🎁 <b>При первой покупке +30 дней в подарок</b> (итого 210 дней)\n\n"
         f"<i>Оплата через ЮKassa будет доступна в ближайшем обновлении.</i>"
     )
     await _safe_edit(call, text, tariffs_kb())
@@ -339,12 +348,35 @@ async def cb_tariff(call: CallbackQuery, session: AsyncSession) -> None:
 
 @router.callback_query(F.data == "tariff:pro_info")
 async def cb_tariff_pro_info(call: CallbackQuery) -> None:
-    await call.answer("PRO включает 30 AI-запросов в день и расширенные рекомендации", show_alert=True)
+    await call.answer(
+        "PRO включает 30 AI-запросов в день, 10 прогнозов и 10 фотоанализов. "
+        "При первой покупке — бонусные дни.",
+        show_alert=True,
+    )
+
+
+@router.callback_query(F.data == "tariff:buy_30d")
+async def cb_tariff_buy_30d(call: CallbackQuery) -> None:
+    await call.answer(
+        "Оплата PRO 30 дней через ЮKassa появится в ближайшем обновлении",
+        show_alert=True,
+    )
+
+
+@router.callback_query(F.data == "tariff:buy_180d")
+async def cb_tariff_buy_180d(call: CallbackQuery) -> None:
+    await call.answer(
+        "Оплата PRO 180 дней через ЮKassa появится в ближайшем обновлении",
+        show_alert=True,
+    )
 
 
 @router.callback_query(F.data == "tariff:buy_pro")
-async def cb_tariff_buy(call: CallbackQuery) -> None:
-    await call.answer("Оплата через ЮKassa появится в ближайшем обновлении", show_alert=True)
+async def cb_tariff_buy_legacy(call: CallbackQuery) -> None:
+    await call.answer(
+        "Оплата PRO появится в ближайшем обновлении",
+        show_alert=True,
+    )
 
 
 # ---------- История платежей ----------
@@ -371,11 +403,7 @@ async def cb_payments(call: CallbackQuery, session: AsyncSession) -> None:
 # ---------- Удаление данных ----------
 @router.callback_query(F.data == "profile:delete_all")
 async def cb_delete_all(call: CallbackQuery) -> None:
-    await _safe_edit(
-        call,
-        TEXTS["profile_delete_confirm"],
-        delete_confirm_kb(),
-    )
+    await _safe_edit(call, TEXTS["profile_delete_confirm"], delete_confirm_kb())
     await call.answer()
 
 

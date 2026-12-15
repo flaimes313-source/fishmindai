@@ -1,5 +1,5 @@
 """
-Клавиатуры профиля.
+Клавиатуры профиля: настройки, часовой пояс, рыбы, способы ловли, тарифы.
 """
 from __future__ import annotations
 
@@ -58,7 +58,10 @@ def back_to_profile_kb() -> InlineKeyboardMarkup:
 
 
 # ---------- Любимые рыбы ----------
-FISH_OPTIONS = ["Щука", "Окунь", "Судак", "Карп", "Карась", "Лещ", "Сом", "Форель", "Налим"]
+FISH_OPTIONS = [
+    "Щука", "Окунь", "Судак", "Карп", "Карась",
+    "Лещ", "Сом", "Форель", "Налим",
+]
 
 
 def fish_kb(selected: list[str]) -> InlineKeyboardMarkup:
@@ -72,7 +75,10 @@ def fish_kb(selected: list[str]) -> InlineKeyboardMarkup:
 
 
 # ---------- Способы ловли ----------
-METHOD_OPTIONS = ["Спиннинг", "Фидер", "Поплавок", "Карпфишинг", "Троллинг", "Зимняя ловля"]
+METHOD_OPTIONS = [
+    "Спиннинг", "Фидер", "Поплавок",
+    "Карпфишинг", "Троллинг", "Зимняя ловля",
+]
 
 
 def methods_kb(selected: list[str]) -> InlineKeyboardMarkup:
@@ -88,10 +94,14 @@ def methods_kb(selected: list[str]) -> InlineKeyboardMarkup:
 # ---------- Тарифы ----------
 def tariffs_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text="⭐ Оформить PRO (499 ₽)", callback_data="tariff:buy_pro")
+    builder.button(text="⭐ PRO 30 дней — 499 ₽", callback_data="tariff:buy_30d")
+    builder.button(
+        text="⭐ PRO 180 дней — 2500 ₽ (выгодно!)",
+        callback_data="tariff:buy_180d",
+    )
     builder.button(text="ℹ️ Что входит в PRO", callback_data="tariff:pro_info")
     builder.button(text="◀️ Назад", callback_data="profile:back")
-    builder.adjust(1, 1, 1)
+    builder.adjust(1, 1, 1, 1)
     return builder.as_markup()
 
 
