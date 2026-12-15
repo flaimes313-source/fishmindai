@@ -629,3 +629,46 @@ ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS timezone VARCHAR(64);
 **Файлы:**
 - `app/handlers/diary.py`, `app/handlers/support.py`, `app/handlers/profile.py`, `app/handlers/history.py`
 - `app/services/user_service.py`, `app/keyboards/profile.py`
+
+---
+
+## 💰 Тарифы и бонусы (зафиксировано для платежей)
+
+**PRO 30 дней — 499 ₽**
+- Дни: 30
+- Бонус первой покупки: +14 дней (итого 44)
+- Константы: `PRO_30D_PRICE=499`, `PRO_30D_DAYS=30`, `PRO_30D_BONUS_FIRST=14`
+- Env: `PRO_PRICE_RUB`, `PRO_DURATION_DAYS`, `FIRST_PURCHASE_BONUS_DAYS`
+
+**PRO 180 дней — 2500 ₽**
+- Дни: 180
+- Бонус первой покупки: +30 дней (итого 210)
+- Выгода: 2994 − 2500 = 494 ₽ (≈16.5%) — функция `calc_6m_discount()`
+- Константы: `PRO_180D_PRICE=2500`, `PRO_180D_DAYS=180`, `PRO_180D_BONUS_FIRST=30`
+- Env: `PRO_6M_PRICE_RUB`, `PRO_6M_DURATION_DAYS`, `FIRST_PURCHASE_BONUS_6M_DAYS`
+
+**Где отображается:**
+- «👤 Мой профиль» → «⭐ Тариф» (`profile:tariff`)
+- «⭐ Тарифы» в главном меню (`menu_tariffs`)
+
+**При настройке платежей (ЮKassa):**
+- Использовать `settings.pro_price_rub`, `settings.pro_6m_price_rub`.
+- При успешной оплате: начислять `duration + bonus`, если `first_purchase_bonus_used == False`; затем ставить `first_purchase_bonus_used = True`.
+- В `Payment.description` писать «PRO 30 дней» / «PRO 180 дней».
+
+---
+
+## 🐛 Исправление: фотоанализ GigaChat (invalid JSON syntax)
+
+**Причина:** GigaChat не принимает изображения в формате OpenAI `image_url` с base64. Нужно загрузить файл в хранилище через `POST /files` и передать `id` в `attachments` сообщения.
+
+**Решение в `adapter.py`:**
+- `upload_file(image_bytes)` — `POST /files`, возвращает `file_id`.
+- `chat_with_image` — загружает файл → `messages: [{role, content, attachments: [file_id]}]` → `chat()`.
+- `delete_file(file_id)` — удаляет файл из хранилища после ответа (чтобы не копились).
+
+**Модель Vision:** `GigaChat-2-Pro` или `GigaChat-2-Max` (в `.env`: `GIGACHAT_MODEL_VISION`).
+
+**Логи при успехе:** `GigaChat file uploaded: <uuid> (image/jpeg)`.
+
+**Файл:** `app/services/ai/adapter.py` — полный код обновлён.

@@ -1,7 +1,8 @@
 """
 Единый адаптер для GigaChat API.
 - OAuth2, кэш токена, SSL-сертификат Минцифры.
-- Возвращает текст ответа + usage (токены).
+- Текст: /chat/completions (OpenAI-формат).
+- Фото: загрузка в /files → attachments в /chat/completions.
 """
 from __future__ import annotations
 
@@ -93,6 +94,64 @@ class GigaChatAdapter:
                 await self._fetch_token()
             return self._access_token  # type: ignore[return-value]
 
+    # ---------- Загрузка файла в GigaChat ----------
+    async def upload_file(self, image_bytes: bytes, filename: str = "image.jpg") -> str:
+        """
+        Загружает изображение в хранилище GigaChat.
+        Возвращает file_id, который потом передаётся в attachments.
+        """
+        token = await self._get_token()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+        }
+        timeout = aiohttp.ClientTimeout(total=60)
+
+        # Определяем MIME по сигнатуре (Telegram часто отдаёт octet-stream)
+        mime = "image/jpeg"
+        if image_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+            mime = "image/png"
+            filename = "image.png"
+
+        form = aiohttp.FormData()
+        form.add_field("file", image_bytes, filename=filename, content_type=mime)
+        form.add_field("purpose", "general")
+
+        url = f"{settings.gigachat_api_url}/files"
+        async with self._new_session(timeout) as session:
+            try:
+                async with session.post(url, headers=headers, data=form) as resp:
+                    if resp.status != 200:
+                        body = await resp.text()
+                        logger.error("GigaChat upload failed: %s %s", resp.status, body[:500])
+                        raise AIAdapterError(f"Upload failed: {resp.status}")
+                    data = await resp.json()
+            except aiohttp.ClientError as e:
+                logger.exception("GigaChat upload network error")
+                raise AIAdapterError(f"Upload network error: {e}") from e
+
+        file_id = data.get("id")
+        if not file_id:
+            raise AIAdapterError("No file id in upload response")
+        logger.info("GigaChat file uploaded: %s (%s)", file_id, mime)
+        return file_id
+
+    # ---------- Удаление файла из хранилища ----------
+    async def delete_file(self, file_id: str) -> None:
+        """Удаляет файл из хранилища GigaChat (чтобы не копились)."""
+        token = await self._get_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        url = f"{settings.gigachat_api_url}/files/{file_id}/delete"
+        timeout = aiohttp.ClientTimeout(total=15)
+        async with self._new_session(timeout) as session:
+            try:
+                async with session.post(url, headers=headers) as resp:
+                    if resp.status not in (200, 204):
+                        logger.warning("GigaChat delete file failed: %s", resp.status)
+            except Exception:
+                logger.exception("GigaChat delete file error")
+
+    # ---------- Chat (текст) ----------
     async def chat(
         self,
         messages: list[dict[str, Any]],
@@ -100,7 +159,6 @@ class GigaChatAdapter:
         temperature: float = 0.6,
         max_tokens: int = 1500,
     ) -> tuple[str, dict]:
-        """Возвращает (text, usage_dict)."""
         token = await self._get_token()
         model = model or settings.gigachat_model_text
         payload = {
@@ -148,24 +206,31 @@ class GigaChatAdapter:
         logger.debug("GigaChat OK: usage=%s", usage)
         return content.strip(), usage
 
+    # ---------- Chat с изображением (через attachments) ----------
     async def chat_with_image(
         self,
         text: str,
         image_bytes: bytes,
         model: Optional[str] = None,
     ) -> tuple[str, dict]:
-        model = model or settings.gigachat_model_vision
-        b64 = base64.b64encode(image_bytes).decode("ascii")
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": text},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                ],
-            }
-        ]
-        return await self.chat(messages=messages, model=model)
+        """
+        Загружает изображение в GigaChat /files, затем отправляет
+        сообщение с attachments=[file_id].
+        """
+        file_id = await self.upload_file(image_bytes)
+        try:
+            model = model or settings.gigachat_model_vision
+            messages = [
+                {
+                    "role": "user",
+                    "content": text,
+                    "attachments": [file_id],
+                }
+            ]
+            return await self.chat(messages=messages, model=model)
+        finally:
+            # Убираем файл из хранилища, чтобы не копился
+            await self.delete_file(file_id)
 
 
 adapter = GigaChatAdapter()
