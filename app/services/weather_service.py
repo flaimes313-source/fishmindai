@@ -227,3 +227,12 @@ def format_forecast_for_ai(fc: WeatherForecast) -> str:
         f"Облачность: {fc.cloud_cover}%\n"
         f"Описание: {weather_code_to_text(fc.weather_code)}\n"
     )
+
+
+# ---------- Удобная обёртка ----------
+async def get_weather_for_request(city: str, date: str) -> Optional[WeatherForecast]:
+    """Геокодинг + прогноз. Возвращает None, если данные не получены."""
+    loc = await geocode(city)
+    if loc is None:
+        return None
+    return await get_forecast(loc, date)

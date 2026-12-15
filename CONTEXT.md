@@ -698,3 +698,18 @@ ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS timezone VARCHAR(64);
 - Дневник с датой «завтра» → утром напоминание.
 - Профиль с регионом → утром прогноз.
 - PRO с `expires_at` через 3 дня → напоминание.
+
+---
+
+## 🐛 Исправление: `ImportError: get_weather_for_request`
+
+**Причина:** при последнем обновлении `weather_service.py` (нормализация падежей) функция-обёртка `get_weather_for_request` была потеряна.
+
+**Решение:** добавлена в конец `weather_service.py`:
+
+```python
+async def get_weather_for_request(city: str, date: str) -> Optional[WeatherForecast]:
+    loc = await geocode(city)
+    if loc is None:
+        return None
+    return await get_forecast(loc, date)
