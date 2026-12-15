@@ -1,9 +1,10 @@
 """
 Оркестратор AI.
-- Гибкая логика для справочных вопросов и прогнозов.
-- «Недалеко от дома» → запрос прогноза, место из профиля (регион/город),
-  иначе уточняем населённый пункт.
-- Универсально для любого региона.
+- Универсально для любого региона: никакой привязки к Карелии/СПб.
+- «Хочу на рыбалку недалеко от дома» и похожие запросы ВСЕГДА уточняют
+  конкретное место в регионе пользователя (даже если регион есть в профиле).
+- Регион профиля — только контекст/подсказка, не готовое место.
+- Справочные вопросы (ареал, водится ли) — без уточнения даты/места.
 - История передаётся только для уточнений/продолжений.
 """
 from __future__ import annotations
@@ -41,8 +42,13 @@ _FORECAST_KEYWORDS = [
     "поеду", "еду", "планирую", "собираюсь", "выезд", "поездка",
     "что посоветуешь", "как подготовиться", "на какую дату",
     "на рыбалку", "на рыбалке", "хочу на рыбалку",
-    "недалеко от дома", "рядом с домом", "недалеко", "дома",
-    "в своём регионе", "в своем регионе",
+]
+
+# Запросы «рядом с домом / недалеко» — всегда уточняем конкретное место
+_NEAR_HOME_KEYWORDS = [
+    "недалеко от дома", "рядом с домом", "недалеко", "рядом",
+    "дома", "в своём регионе", "в своем регионе", "поблизости",
+    "около дома", "возле дома",
 ]
 
 _REFERENCE_KEYWORDS = [
@@ -75,6 +81,11 @@ _KNOWN_PLACES = [
 def _is_reference_question(text: str) -> bool:
     low = text.lower()
     return any(kw in low for kw in _REFERENCE_KEYWORDS)
+
+
+def _asks_near_home(text: str) -> bool:
+    low = text.lower()
+    return any(kw in low for kw in _NEAR_HOME_KEYWORDS)
 
 
 def _wants_forecast(text: str) -> bool:
@@ -145,6 +156,7 @@ def _extract_location_candidates(text: str) -> list[str]:
     ignore = {
         "рыбалку", "рыбалка", "реку", "озеро", "водоём", "водоем",
         "щуку", "окуня", "судака", "карпа", "карася", "леща",
+        "домом", "дома",
     }
     for m in re.finditer(pattern, text):
         c = m.group(1).strip()
@@ -173,13 +185,13 @@ async def _resolve_location_from_text(text: str) -> Optional[GeoLocation]:
     return None
 
 
-async def _resolve_location(
-    text: str, profile: Optional[UserProfile], history: Optional[list[dict[str, str]]] = None
+async def _resolve_location_explicit(
+    text: str, history: Optional[list[dict[str, str]]] = None
 ) -> Optional[GeoLocation]:
+    """Только явно указанное место (текст / история для уточнения)."""
     loc = await _resolve_location_from_text(text)
     if loc is not None:
         return loc
-
     if history and _is_continuation(text):
         for msg in reversed(history):
             content = msg.get("content", "")
@@ -189,11 +201,12 @@ async def _resolve_location(
             if loc is not None:
                 logger.info("Location found in history: %s", loc.name)
                 return loc
+    return None
 
+
+async def _resolve_location_profile(profile: Optional[UserProfile]) -> Optional[GeoLocation]:
     if profile and profile.region:
-        loc = await geocode(profile.region)
-        if loc is not None:
-            return loc
+        return await geocode(profile.region)
     return None
 
 
@@ -214,6 +227,18 @@ def _build_context(user: Optional[User], profile: Optional[UserProfile]) -> str:
     return "\n".join(parts)
 
 
+def _clarify_location_message(profile: Optional[UserProfile]) -> str:
+    if profile and profile.region:
+        return (
+            f"Уточните, пожалуйста, где именно вы находитесь в регионе «{profile.region}» — "
+            "город, посёлок или конкретный водоём. Я подберу места и рекомендации рядом с вами."
+        )
+    return (
+        "Уточните, пожалуйста, ваш город или населённый пункт — "
+        "я подберу водоёмы и рекомендации рядом с вами."
+    )
+
+
 async def process_text(
     session: AsyncSession,
     user: Optional[User],
@@ -229,20 +254,29 @@ async def process_text(
 
     is_reference = _is_reference_question(text)
     wants_forecast = _wants_forecast(text)
+    near_home = _asks_near_home(text)
 
     if scenario == AIScenario.FISHING_EXPERT.value and not is_reference:
         date_str = _extract_date(text)
-        resolved = await _resolve_location(text, profile, history)
+
+        # 1) Явно указанное место
+        explicit = await _resolve_location_explicit(text, history)
+
+        if near_home:
+            # «Рядом с домом / недалеко» — ВСЕГДА уточняем конкретное место
+            if explicit is None:
+                return scenario, _clarify_location_message(profile), {}
+            # Если явно указано место — используем его
+            resolved = explicit
+        else:
+            # Обычная логика: явное место → профиль
+            resolved = explicit
+            if resolved is None and wants_forecast:
+                resolved = await _resolve_location_profile(profile)
 
         if wants_forecast:
             if resolved is None:
-                return (
-                    scenario,
-                    "Уточните, пожалуйста, ваш населённый пункт или регион — "
-                    "я подберу водоёмы и рекомендации рядом с вами "
-                    "(например: «Москва», «Санкт-Петербург», «Казань», «озеро Селигер»).",
-                    {},
-                )
+                return scenario, _clarify_location_message(profile), {}
             if date_str is None:
                 return (
                     scenario,
