@@ -1,6 +1,5 @@
 """
 Обработка кнопок главного меню.
-Кнопки дневника/истории/тарифов — временные заглушки до этапов 9–12.
 """
 from __future__ import annotations
 
@@ -36,19 +35,22 @@ async def menu_profile(message: Message, session: AsyncSession) -> None:
 
 @router.message(F.text == "📔 Дневник")
 async def menu_diary(message: Message, session: AsyncSession) -> None:
-    await message.answer("📔 Дневник появится на следующем этапе.")
+    from app.handlers.diary import cmd_diary
+    await cmd_diary(message, session)
 
 
 @router.message(F.text == "🕓 История")
 async def menu_history(message: Message, session: AsyncSession) -> None:
-    await message.answer("🕓 История появится на следующем этапе.")
+    from app.handlers.history import show_history
+    await show_history(message, session)
 
 
 @router.message(F.text == "⭐ Тарифы")
 async def menu_tariffs(message: Message, session: AsyncSession) -> None:
-    await message.answer("⭐ Тарифы появятся на следующем этапе.")
+    await message.answer("⭐ Раздел тарифов появится после подключения оплаты.")
 
 
 @router.message(F.text == "🛟 Поддержка")
-async def menu_support(message: Message, session: AsyncSession) -> None:
-    await message.answer(TEXTS["support_text"])
+async def menu_support(message: Message) -> None:
+    # Обработчик в support.py (FSM). Здесь не перехватываем.
+    pass

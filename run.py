@@ -36,12 +36,14 @@ async def main() -> None:
     dp.update.outer_middleware(ThrottlingMiddleware(rate_limit=0.7))
     dp.update.outer_middleware(DbSessionMiddleware())
 
-    # Роутеры (порядок важен: конкретные — раньше, ai_chat — последним)
+    # Роутеры (порядок: конкретные — раньше, ai_chat — последним)
     from app.handlers import start as start_mod
     from app.handlers import consent as consent_mod
     from app.handlers import menu as menu_mod
     from app.handlers import profile as profile_mod
     from app.handlers import history as history_mod
+    from app.handlers import diary as diary_mod
+    from app.handlers import support as support_mod
     from app.handlers import admin as admin_mod
     from app.handlers import ai_chat as ai_chat_mod
 
@@ -50,8 +52,10 @@ async def main() -> None:
     dp.include_router(menu_mod.router)
     dp.include_router(profile_mod.router)
     dp.include_router(history_mod.router)
-    dp.include_router(admin_mod.router)    # Админка (только для админов)
-    dp.include_router(ai_chat_mod.router)  # ВАЖНО: последним
+    dp.include_router(diary_mod.router)
+    dp.include_router(support_mod.router)
+    dp.include_router(admin_mod.router)
+    dp.include_router(ai_chat_mod.router)  # последним
 
     logger.info("Bot starting...")
     try:
