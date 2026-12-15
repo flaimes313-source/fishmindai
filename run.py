@@ -15,6 +15,7 @@ from app.config import settings
 from app.database.init_db import close_db, init_db
 from app.middlewares.db_middleware import DbSessionMiddleware
 from app.middlewares.throttling import ThrottlingMiddleware
+from app.scheduler import setup_scheduler
 from app.utils.logger import setup_logging
 
 
@@ -36,7 +37,7 @@ async def main() -> None:
     dp.update.outer_middleware(ThrottlingMiddleware(rate_limit=0.7))
     dp.update.outer_middleware(DbSessionMiddleware())
 
-    # Роутеры (порядок: конкретные — раньше, ai_chat — последним)
+    # Роутеры
     from app.handlers import start as start_mod
     from app.handlers import consent as consent_mod
     from app.handlers import menu as menu_mod
@@ -55,13 +56,19 @@ async def main() -> None:
     dp.include_router(diary_mod.router)
     dp.include_router(support_mod.router)
     dp.include_router(admin_mod.router)
-    dp.include_router(ai_chat_mod.router)  # последним
+    dp.include_router(ai_chat_mod.router)
+
+    # Планировщик уведомлений
+    scheduler = setup_scheduler(bot)
+    scheduler.start()
+    logger.info("Scheduler started")
 
     logger.info("Bot starting...")
     try:
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        scheduler.shutdown(wait=False)
         await close_db()
         await bot.session.close()
         logger.info("Bot stopped.")

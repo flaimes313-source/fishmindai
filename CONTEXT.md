@@ -672,3 +672,29 @@ ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS timezone VARCHAR(64);
 **Логи при успехе:** `GigaChat file uploaded: <uuid> (image/jpeg)`.
 
 **Файл:** `app/services/ai/adapter.py` — полный код обновлён.
+
+---
+
+## 🗂 Этап 12 — Уведомления (напоминания, погода, подписка)
+
+**Новые файлы:**
+- `app/services/notification_service.py`:
+  - `send_fishing_reminders(bot)` — за 1 день до даты из `fishing_sessions` (08:00 локального времени).
+  - `send_morning_weather(bot)` — прогноз погоды для региона профиля (08:00 локального времени).
+  - `send_subscription_reminders(bot)` — за 3 дня до окончания PRO; при истечении — перевод на FREE + уведомление.
+  - Учитывает `UserProfile.timezone` и `notifications_enabled`.
+- `app/scheduler.py` — APScheduler, задача `hourly_notifications` (каждый час в :00).
+- `run.py` — планировщик запускается вместе с ботом, останавливается при завершении.
+
+**Логика:**
+- Уведомления — только пользователям с `notifications_enabled=True`.
+- Рассылка (админка) — всем (как было), без фильтра по `notifications_enabled`.
+- Часовой пояс — из `user_profiles.timezone` (по умолчанию UTC).
+- Подписка: `days_left == 3` → напоминание; `expires_at < now` → перевод на FREE + уведомление.
+
+**Зависимость:** `tzdata` (для `zoneinfo` на BotHost).
+
+**Тесты:**
+- Дневник с датой «завтра» → утром напоминание.
+- Профиль с регионом → утром прогноз.
+- PRO с `expires_at` через 3 дня → напоминание.
