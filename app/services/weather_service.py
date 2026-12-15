@@ -3,7 +3,7 @@
 - Геокодинг: geocoding-api.open-meteo.com/v1/search
 - Прогноз: api.open-meteo.com/v1/forecast
 - Кэш в памяти.
-- Нормализация названий + словарь разговорных названий (Питер → Санкт-Петербург).
+- Алиасы (Питер → Санкт-Петербург, Карелия → Karelia).
 """
 from __future__ import annotations
 
@@ -66,48 +66,42 @@ def _cache_set(key: str, value: object) -> None:
     _CACHE[key] = (time.time(), value)
 
 
-# ---------- Разговорные названия → официальные ----------
+# ---------- Алиасы ----------
 _CITY_ALIASES: dict[str, str] = {
     "питер": "Санкт-Петербург",
     "питере": "Санкт-Петербург",
     "спб": "Санкт-Петербург",
+    "санкт-петербург": "Санкт-Петербург",
+    "санкт петербург": "Санкт-Петербург",
     "мск": "Москва",
     "москва": "Москва",
+    "москве": "Москва",
     "екб": "Екатеринбург",
     "нск": "Новосибирск",
-    "нижний": "Нижний Новгород",
-    "ростов": "Ростов-на-Дону",
+    "карелия": "Karelia",
+    "карелии": "Karelia",
+    "карелию": "Karelia",
 }
 
 
 def _normalize_city(city: str) -> str:
     low = city.strip().lower()
-    if low in _CITY_ALIASES:
-        return _CITY_ALIASES[low]
-    return city.strip()
+    return _CITY_ALIASES.get(low, city.strip())
 
 
 def _build_candidates(city: str) -> list[str]:
-    """
-    Варианты названия для геокодинга.
-    Не режем окончания, если название уже похоже на полное (Карелия, Москва).
-    """
     city = city.strip()
     candidates = [city]
 
-    # Разговорные алиасы
     norm = _normalize_city(city)
     if norm != city:
         candidates.insert(0, norm)
 
-    # Дефис ↔ пробел
     if "-" in city:
         candidates.append(city.replace("-", " "))
     if " " in city:
         candidates.append(city.replace(" ", "-"))
 
-    # Снимаем только самые очевидные падежные окончания,
-    # но НЕ трогаем слова, оканчивающиеся на "-ия", "-ии" (Карелия, Карелии)
     if not city.lower().endswith(("ия", "ии", "ию")):
         for suffix in ("ом", "ем", "ой", "ей", "у", "ю"):
             if city.lower().endswith(suffix) and len(city) > len(suffix) + 3:
@@ -124,7 +118,6 @@ def _build_candidates(city: str) -> list[str]:
 
 
 async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
-    """Ищет координаты по названию."""
     for cand in _build_candidates(city):
         key = f"geo:{cand.lower()}:{count}"
         cached = _cache_get(key)

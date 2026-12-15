@@ -1,11 +1,8 @@
 """
 Оркестратор AI.
-Гибкая логика:
-- Справочные вопросы (водится ли рыба, ареал, повадки) — не блокируем,
-  НЕ передаём историю, отвечаем с контекстом региона.
-- Прогноз/подготовка на дату — требуем место и дату, иначе уточняем.
-- Погода вставляется только если есть и место, и дата, и запрос про прогноз/подготовку.
-- Явно указанное место в тексте имеет приоритет над регионом профиля.
+- Гибкая логика для справочных вопросов и прогнозов.
+- Извлечение места: явные названия, алиасы, приоритет текущего текста.
+- Контекст: если пользователь пишет только дату («Завтра»), место берём из истории.
 """
 from __future__ import annotations
 
@@ -50,6 +47,14 @@ _REFERENCE_KEYWORDS = [
     "распространена", "распространение",
 ]
 
+# Явные названия мест (для быстрого извлечения)
+_KNOWN_PLACES = [
+    "санкт-петербург", "санкт петербург", "спб", "питер", "питере",
+    "москва", "москве", "мск", "карелия", "карелии", "карелию",
+    "ладожское озеро", "ладога", "селигер", "волга", "ока",
+    "екатеринбург", "новосибирск", "казань", "сочи", "мурманск",
+]
+
 
 def _is_reference_question(text: str) -> bool:
     low = text.lower()
@@ -87,34 +92,76 @@ def _extract_date(text: str) -> Optional[str]:
 
 
 def _extract_location_candidates(text: str) -> list[str]:
-    candidates = []
-    patterns = [
-        r"(?:под|в|на|около|возле|рядом с)\s+([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+)*)",
-        r"\b(Питер|Питере|СПб|Санкт-Петербург|Москва|Москве|Карелия|Карелии)\b",
-    ]
+    """
+    Извлекает кандидатов места:
+    1) Явные известные названия (Питер, СПб, Карелия...).
+    2) После предлогов «под/в/на» — но не длиннее 3 слов.
+    """
+    candidates: list[str] = []
+    low = text.lower()
+
+    # 1. Явные названия
+    for place in _KNOWN_PLACES:
+        if place in low:
+            candidates.append(place)
+
+    # 2. После предлогов (максимум 3 слова, не захватывая глаголы)
+    pattern = r"(?:под|в|на|около|возле|рядом с)\s+([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+){0,2})"
     ignore = {
         "рыбалку", "рыбалка", "реку", "озеро", "водоём", "водоем",
         "щуку", "окуня", "судака", "карпа", "карася", "леща",
     }
-    for pat in patterns:
-        for m in re.finditer(pat, text, flags=re.IGNORECASE):
-            c = m.group(1)
-            if c.lower() not in ignore:
-                candidates.append(c)
-    return candidates
+    for m in re.finditer(pattern, text):
+        c = m.group(1).strip()
+        if c.lower() not in ignore:
+            candidates.append(c)
+
+    # Уникальные
+    seen: set[str] = set()
+    result: list[str] = []
+    for c in candidates:
+        key = c.lower()
+        if key not in seen:
+            seen.add(key)
+            result.append(c)
+    return result
 
 
-async def _resolve_location(text: str, profile: Optional[UserProfile]) -> Optional[GeoLocation]:
-    candidates = _extract_location_candidates(text)
-    for cand in candidates:
+async def _resolve_location_from_text(text: str) -> Optional[GeoLocation]:
+    for cand in _extract_location_candidates(text):
         if cand.lower() in _FAKE_PLACES:
             logger.info("Fake location detected: %s", cand)
             return None
-    for candidate in candidates:
-        loc = await geocode(candidate)
+        loc = await geocode(cand)
         if loc is not None:
             return loc
-        logger.info("Location NOT found via geocode: %s", candidate)
+        logger.info("Location NOT found via geocode: %s", cand)
+    return None
+
+
+async def _resolve_location(
+    text: str, profile: Optional[UserProfile], history: Optional[list[dict[str, str]]] = None
+) -> Optional[GeoLocation]:
+    """
+    Приоритет:
+    1) Явно в текущем тексте.
+    2) В истории (если пользователь отвечает коротко, например «Завтра»).
+    3) Регион из профиля.
+    """
+    loc = await _resolve_location_from_text(text)
+    if loc is not None:
+        return loc
+
+    if history:
+        for msg in reversed(history):
+            content = msg.get("content", "")
+            if not content:
+                continue
+            loc = await _resolve_location_from_text(content)
+            if loc is not None:
+                logger.info("Location found in history: %s", loc.name)
+                return loc
+
     if profile and profile.region:
         loc = await geocode(profile.region)
         if loc is not None:
@@ -157,7 +204,7 @@ async def process_text(
 
     if scenario == AIScenario.FISHING_EXPERT.value and not is_reference:
         date_str = _extract_date(text)
-        resolved = await _resolve_location(text, profile)
+        resolved = await _resolve_location(text, profile, history)
 
         if wants_forecast:
             if resolved is None:
