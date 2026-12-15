@@ -1,5 +1,8 @@
 """
-Упрощённая проверка лимитов AI-запросов + запись usage с моделью.
+Лимиты AI-запросов.
+- Белый список (is_unlimited) — безлимит (10^9).
+- PRO / PRO_6M — дневной лимит из настроек.
+- FREE — дневной лимит из настроек.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from app.database.models import AIUsage, Subscription
 
 logger = logging.getLogger(__name__)
 MSK = timezone(timedelta(hours=3))
+UNLIMITED = 10**9
 
 
 def _today_start_msk() -> datetime:
@@ -41,7 +45,9 @@ async def get_user_plan(session: AsyncSession, user_id: int) -> str:
     sub = result.scalar_one_or_none()
     if sub is None:
         return PlanType.FREE.value
-    if sub.plan == PlanType.PRO and sub.expires_at is not None:
+    if sub.is_unlimited:
+        return "unlimited"
+    if sub.plan in (PlanType.PRO, PlanType.PRO_6M) and sub.expires_at is not None:
         now = datetime.now(timezone.utc)
         if sub.expires_at < now:
             return PlanType.FREE.value
@@ -49,6 +55,8 @@ async def get_user_plan(session: AsyncSession, user_id: int) -> str:
 
 
 async def get_daily_limit(plan: str) -> int:
+    if plan == "unlimited":
+        return UNLIMITED
     if plan in (PlanType.PRO.value, PlanType.PRO_6M.value):
         return settings.pro_ai_requests_per_day
     if plan == PlanType.PREMIUM.value:
@@ -58,6 +66,8 @@ async def get_daily_limit(plan: str) -> int:
 
 async def check_limit(session: AsyncSession, user_id: int) -> tuple[bool, int, int]:
     plan = await get_user_plan(session, user_id)
+    if plan == "unlimited":
+        return True, 0, UNLIMITED
     limit = await get_daily_limit(plan)
     used = await get_today_ai_count(session, user_id)
     return used < limit, used, limit

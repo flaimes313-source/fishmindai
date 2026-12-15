@@ -137,6 +137,7 @@ class Subscription(Base, IDMixin, TimestampMixin):
         Boolean, default=False, nullable=False
     )
     auto_renew: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_unlimited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="subscription")
 

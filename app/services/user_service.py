@@ -1,6 +1,7 @@
 """
 Сервис пользователя: профиль, настройки, удаление данных,
-PRO-доступ, статистика и стоимость GigaChat по моделям,
+PRO-доступ (бессрочный белый список с безлимитом),
+статистика и стоимость по моделям,
 детальные настройки уведомлений.
 """
 from __future__ import annotations
@@ -15,16 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import PlanType, SubscriptionStatus
 from app.database.models import (
-    AIConversation,
-    AIMessage,
-    AIUsage,
-    Catch,
-    FishingSession,
-    Payment,
-    Subscription,
-    User,
-    UserConsent,
-    UserProfile,
+    AIConversation, AIMessage, AIUsage, Catch, FishingSession,
+    Payment, Subscription, User, UserConsent, UserProfile,
 )
 
 
@@ -41,7 +34,6 @@ PRICE_PER_1K_TOKENS = {
 
 
 def _calc_cost(tokens: int, model: str | None) -> float:
-    """Стоимость токенов по модели (₽). Fallback — тариф Pro."""
     if tokens <= 0:
         return 0.0
     price = PRICE_PER_1K_TOKENS.get(model or "", None)
@@ -51,7 +43,7 @@ def _calc_cost(tokens: int, model: str | None) -> float:
 
 
 # ============================================================
-# ЧТЕНИЕ ПРОФИЛЯ
+# ЧТЕНИЕ
 # ============================================================
 
 async def get_user(session: AsyncSession, telegram_id: int) -> Optional[User]:
@@ -247,7 +239,7 @@ async def delete_all_user_data(session: AsyncSession, telegram_id: int) -> dict[
 
 
 # ============================================================
-# УПРАВЛЕНИЕ PRO
+# УПРАВЛЕНИЕ PRO (БЕССРОЧНЫЙ БЕЛЫЙ СПИСОК + БЕЗЛИМИТ)
 # ============================================================
 
 async def grant_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> bool:
@@ -262,8 +254,9 @@ async def grant_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> b
     sub.plan = PlanType.PRO
     sub.status = SubscriptionStatus.ACTIVE
     sub.expires_at = None
+    sub.is_unlimited = True
     await session.flush()
-    logger.info("grant_pro (forever): telegram_id=%s", telegram_id)
+    logger.info("grant_pro (forever, unlimited): telegram_id=%s", telegram_id)
     return True
 
 
@@ -276,6 +269,7 @@ async def revoke_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> 
         return False
     sub.plan = PlanType.FREE
     sub.expires_at = None
+    sub.is_unlimited = False
     await session.flush()
     logger.info("revoke_pro: telegram_id=%s -> FREE", telegram_id)
     return True

@@ -1,6 +1,6 @@
 """
-Профиль пользователя: просмотр, редактирование (регион, часовой пояс,
-рыба, способы ловли, опыт), детальные уведомления, тарифы, платежи, удаление.
+Профиль пользователя: просмотр, редактирование, детальные уведомления,
+тарифы, платежи, удаление.
 """
 from __future__ import annotations
 
@@ -15,33 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import PlanType, TEXTS, calc_6m_discount
 from app.keyboards.profile import (
-    back_to_profile_kb,
-    delete_confirm_kb,
-    experience_kb,
-    fish_kb,
-    methods_kb,
-    notifications_kb,
-    notify_time_kb,
-    payments_back_kb,
-    profile_kb,
-    tariffs_kb,
-    timezone_kb,
+    back_to_profile_kb, delete_confirm_kb, experience_kb,
+    fish_kb, methods_kb, notifications_kb, notify_time_kb,
+    payments_back_kb, profile_kb, tariffs_kb, timezone_kb,
 )
 from app.services.user_service import (
-    add_favorite_fish,
-    add_preferred_method,
-    delete_all_user_data,
-    get_payments,
-    get_profile,
-    get_subscription,
-    get_user,
-    remove_favorite_fish,
-    remove_preferred_method,
-    set_experience,
-    set_fishing_reminder_time,
-    set_region,
-    set_weather_notify_time,
-    toggle_fishing_reminders,
+    add_favorite_fish, add_preferred_method, delete_all_user_data,
+    get_payments, get_profile, get_subscription, get_user,
+    remove_favorite_fish, remove_preferred_method,
+    set_experience, set_fishing_reminder_time, set_region,
+    set_weather_notify_time, toggle_fishing_reminders,
     toggle_weather_notifications,
 )
 
@@ -95,6 +78,8 @@ def _format_profile(user, profile, subscription) -> str:
         expires = subscription.expires_at.strftime("%d.%m.%Y")
     elif subscription and plan.startswith("pro"):
         expires = "бессрочно"
+    if subscription and getattr(subscription, "is_unlimited", False):
+        expires = "бессрочно (безлимит)"
 
     bonus_line = ""
     if plan == PlanType.FREE.value:
@@ -406,6 +391,8 @@ async def cb_tariff(call: CallbackQuery, session: AsyncSession) -> None:
         expires = sub.expires_at.strftime("%d.%m.%Y")
     elif sub and plan.startswith("pro"):
         expires = "бессрочно"
+    if sub and getattr(sub, "is_unlimited", False):
+        expires = "бессрочно (безлимит)"
 
     save, pct = calc_6m_discount()
 
@@ -459,10 +446,7 @@ async def cb_tariff_buy_180d(call: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "tariff:buy_pro")
 async def cb_tariff_buy_legacy(call: CallbackQuery) -> None:
-    await call.answer(
-        "Оплата PRO появится в ближайшем обновлении",
-        show_alert=True,
-    )
+    await call.answer("Оплата PRO появится в ближайшем обновлении", show_alert=True)
 
 
 # ---------- История платежей ----------

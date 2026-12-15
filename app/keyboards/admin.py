@@ -11,13 +11,14 @@ from app.database.models import User
 
 def admin_menu_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.button(text="👥 Пользователи", callback_data="admin:users")
+    builder.button(text="👥 Белый список (PRO)", callback_data="admin:whitelist")
+    builder.button(text="👤 Пользователи", callback_data="admin:users")
     builder.button(text="📊 Статистика", callback_data="admin:stats")
     builder.button(text="📢 Реклама", callback_data="admin:ads")
-    builder.button(text="⚙️ Настройки и тексты", callback_data="admin:settings")
+    builder.button(text="⚙️ Настройки", callback_data="admin:settings")
     builder.button(text="📨 Рассылка", callback_data="admin:mailing")
     builder.button(text="❌ Закрыть", callback_data="admin:close")
-    builder.adjust(2, 2, 2)
+    builder.adjust(2, 2, 2, 1)
     return builder.as_markup()
 
 
@@ -53,7 +54,6 @@ def admin_whitelist_kb() -> InlineKeyboardMarkup:
 
 
 def admin_ads_menu_kb(advertisers: list[dict]) -> InlineKeyboardMarkup:
-    """Список рекламодателей кнопками."""
     builder = InlineKeyboardBuilder()
     for item in advertisers:
         adv = item["advertiser"]
@@ -71,7 +71,6 @@ def admin_ads_menu_kb(advertisers: list[dict]) -> InlineKeyboardMarkup:
 
 
 def admin_ad_detail_kb(campaign_id: int, is_active: bool) -> InlineKeyboardMarkup:
-    """Карточка кампании: вкл/выкл, удалить, обновить, назад."""
     builder = InlineKeyboardBuilder()
     toggle_text = "⏸ Выключить" if is_active else "▶️ Включить"
     builder.button(text=toggle_text, callback_data=f"admin:ad:toggle:{campaign_id}")
