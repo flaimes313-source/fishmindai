@@ -1,5 +1,6 @@
 """
 Дневник рыбалки: добавление (FSM), список, просмотр, удаление.
+Исправлено: edit_text обёрнут в try/except (message is not modified).
 """
 from __future__ import annotations
 
@@ -41,20 +42,33 @@ class DiaryStates(StatesGroup):
     notes = State()
 
 
+async def _safe_edit(call: CallbackQuery, text: str, reply_markup=None) -> None:
+    """edit_text с игнорированием ошибки 'message is not modified'."""
+    try:
+        await call.message.edit_text(text, reply_markup=reply_markup)
+    except Exception:
+        pass
+
+
 @router.message(F.text == "📔 Дневник")
 async def cmd_diary(message: Message, session: AsyncSession) -> None:
     user = await get_user(session, message.from_user.id)
     if not user:
         await message.answer("Нажмите /start, чтобы начать.")
         return
-    await message.answer("📔 <b>Дневник рыбалки</b>\n\nВыберите действие:", reply_markup=diary_menu_kb())
+    await message.answer(
+        "📔 <b>Дневник рыбалки</b>\n\nВыберите действие:",
+        reply_markup=diary_menu_kb(),
+    )
 
 
 @router.callback_query(F.data == "diary:back")
-async def cb_diary_back(call: CallbackQuery) -> None:
-    await call.message.edit_text(
+async def cb_diary_back(call: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await _safe_edit(
+        call,
         "📔 <b>Дневник рыбалки</b>\n\nВыберите действие:",
-        reply_markup=diary_menu_kb(),
+        diary_menu_kb(),
     )
     await call.answer()
 
@@ -62,9 +76,10 @@ async def cb_diary_back(call: CallbackQuery) -> None:
 @router.callback_query(F.data == "diary:cancel")
 async def cb_diary_cancel(call: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    await call.message.edit_text(
+    await _safe_edit(
+        call,
         "📔 <b>Дневник рыбалки</b>\n\nВыберите действие:",
-        reply_markup=diary_menu_kb(),
+        diary_menu_kb(),
     )
     await call.answer()
 
@@ -72,9 +87,10 @@ async def cb_diary_cancel(call: CallbackQuery, state: FSMContext) -> None:
 # ---------- Добавление ----------
 @router.callback_query(F.data == "diary:add")
 async def cb_diary_add(call: CallbackQuery, state: FSMContext) -> None:
-    await call.message.edit_text(
+    await _safe_edit(
+        call,
         "📅 Введите дату рыбалки (например: 2026-12-15 или 15.12.2026):",
-        reply_markup=diary_cancel_kb(),
+        diary_cancel_kb(),
     )
     await state.set_state(DiaryStates.date)
     await call.answer()
@@ -105,7 +121,10 @@ async def process_waterbody(message: Message, state: FSMContext) -> None:
         await message.answer("Название не может быть пустым.")
         return
     await state.update_data(waterbody=text[:256])
-    await message.answer("🎣 Способ ловли (или нажмите «Пропустить»):", reply_markup=diary_skip_kb())
+    await message.answer(
+        "🎣 Способ ловли (или нажмите «Пропустить»):",
+        reply_markup=diary_skip_kb(),
+    )
     await state.set_state(DiaryStates.method)
 
 
@@ -113,7 +132,10 @@ async def process_waterbody(message: Message, state: FSMContext) -> None:
 async def process_method(message: Message, state: FSMContext) -> None:
     text = (message.text or "").strip()
     await state.update_data(method=text[:64] if text else None)
-    await message.answer("🪱 Приманка / наживка (или «Пропустить»):", reply_markup=diary_skip_kb())
+    await message.answer(
+        "🪱 Приманка / наживка (или «Пропустить»):",
+        reply_markup=diary_skip_kb(),
+    )
     await state.set_state(DiaryStates.bait)
 
 
@@ -122,11 +144,11 @@ async def cb_diary_skip(call: CallbackQuery, state: FSMContext) -> None:
     current = await state.get_state()
     if current == DiaryStates.method.state:
         await state.update_data(method=None)
-        await call.message.edit_text("🪱 Приманка / наживка (или «Пропустить»):", reply_markup=diary_skip_kb())
+        await _safe_edit(call, "🪱 Приманка / наживка (или «Пропустить»):", diary_skip_kb())
         await state.set_state(DiaryStates.bait)
     elif current == DiaryStates.bait.state:
         await state.update_data(bait=None)
-        await call.message.edit_text("📝 Заметки (или «Пропустить»):", reply_markup=diary_skip_kb())
+        await _safe_edit(call, "📝 Заметки (или «Пропустить»):", diary_skip_kb())
         await state.set_state(DiaryStates.notes)
     elif current == DiaryStates.notes.state:
         await state.update_data(notes=None)
@@ -138,7 +160,10 @@ async def cb_diary_skip(call: CallbackQuery, state: FSMContext) -> None:
 async def process_bait(message: Message, state: FSMContext) -> None:
     text = (message.text or "").strip()
     await state.update_data(bait=text[:256] if text else None)
-    await message.answer("📝 Заметки (или «Пропустить»):", reply_markup=diary_skip_kb())
+    await message.answer(
+        "📝 Заметки (или «Пропустить»):",
+        reply_markup=diary_skip_kb(),
+    )
     await state.set_state(DiaryStates.notes)
 
 
@@ -172,13 +197,12 @@ async def _finish_diary_message(message: Message, state: FSMContext, session: As
 
 
 async def _finish_diary(call: CallbackQuery, state: FSMContext) -> None:
-    data = await state.get_data()
-    # call.message.from_user may be None for inline callbacks? Use call.from_user
     from app.database.engine import db
     async with await db.get_session() as session:
+        data = await state.get_data()
         user = await get_user(session, call.from_user.id)
         if not user:
-            await call.message.edit_text("Нажмите /start")
+            await _safe_edit(call, "Нажмите /start")
             await state.clear()
             return
         trip_date = datetime.fromisoformat(data["trip_date"])
@@ -192,7 +216,7 @@ async def _finish_diary(call: CallbackQuery, state: FSMContext) -> None:
             notes=data.get("notes"),
         )
         await session.commit()
-    await call.message.edit_text("✅ Запись добавлена в дневник.", reply_markup=diary_menu_kb())
+    await _safe_edit(call, "✅ Запись добавлена в дневник.", diary_menu_kb())
     await state.clear()
 
 
@@ -204,15 +228,13 @@ async def cb_diary_list(call: CallbackQuery, session: AsyncSession) -> None:
         await call.answer("Нажмите /start", show_alert=True); return
     sessions = await list_sessions(session, user.id)
     if not sessions:
-        await call.message.edit_text(
-            "📖 Записей пока нет. Добавьте первую!",
-            reply_markup=diary_menu_kb(),
-        )
+        await _safe_edit(call, "📖 Записей пока нет. Добавьте первую!", diary_menu_kb())
         await call.answer()
         return
-    await call.message.edit_text(
+    await _safe_edit(
+        call,
         "📖 <b>Ваши записи</b>\nВыберите запись:",
-        reply_markup=diary_list_kb(sessions),
+        diary_list_kb(sessions),
     )
     await call.answer()
 
@@ -242,16 +264,17 @@ async def cb_diary_view(call: CallbackQuery, session: AsyncSession) -> None:
         f"📝 Заметки: {s.notes or '—'}"
         f"{catches_text}"
     )
-    await call.message.edit_text(text[:4000], reply_markup=diary_view_kb(session_id))
+    await _safe_edit(call, text[:4000], diary_view_kb(session_id))
     await call.answer()
 
 
 @router.callback_query(F.data.startswith("diary:delete:"))
 async def cb_diary_delete(call: CallbackQuery) -> None:
     session_id = int(call.data.split(":")[2])
-    await call.message.edit_text(
+    await _safe_edit(
+        call,
         "⚠️ Удалить эту запись?",
-        reply_markup=diary_delete_confirm_kb(session_id),
+        diary_delete_confirm_kb(session_id),
     )
     await call.answer()
 
@@ -266,9 +289,10 @@ async def cb_diary_delete_confirm(call: CallbackQuery, session: AsyncSession) ->
     await call.answer("Удалено" if ok else "Не найдено")
     sessions = await list_sessions(session, user.id)
     if not sessions:
-        await call.message.edit_text("📖 Записей пока нет.", reply_markup=diary_menu_kb())
+        await _safe_edit(call, "📖 Записей пока нет.", diary_menu_kb())
         return
-    await call.message.edit_text(
+    await _safe_edit(
+        call,
         "📖 <b>Ваши записи</b>\nВыберите запись:",
-        reply_markup=diary_list_kb(sessions),
+        diary_list_kb(sessions),
     )

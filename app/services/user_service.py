@@ -324,3 +324,83 @@ async def get_global_stats(session: AsyncSession) -> dict:
         "today_requests": today_requests,
         "total_tokens": total_tokens,
     }
+import json as _json
+
+
+async def add_favorite_fish(session: AsyncSession, user_id: int, fish: str) -> list[str]:
+    """Добавляет рыбу в список любимых. Возвращает обновлённый список."""
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.favorite_fish:
+        try:
+            current = _json.loads(profile.favorite_fish)
+        except Exception:
+            current = []
+    if fish not in current:
+        current.append(fish)
+    profile.favorite_fish = _json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
+async def remove_favorite_fish(session: AsyncSession, user_id: int, fish: str) -> list[str]:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.favorite_fish:
+        try:
+            current = _json.loads(profile.favorite_fish)
+        except Exception:
+            current = []
+    current = [f for f in current if f != fish]
+    profile.favorite_fish = _json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
+async def add_preferred_method(session: AsyncSession, user_id: int, method: str) -> list[str]:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.preferred_methods:
+        try:
+            current = _json.loads(profile.preferred_methods)
+        except Exception:
+            current = []
+    if method not in current:
+        current.append(method)
+    profile.preferred_methods = _json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
+async def remove_preferred_method(session: AsyncSession, user_id: int, method: str) -> list[str]:
+    profile = await get_profile(session, user_id)
+    if profile is None:
+        return []
+    current: list[str] = []
+    if profile.preferred_methods:
+        try:
+            current = _json.loads(profile.preferred_methods)
+        except Exception:
+            current = []
+    current = [m for m in current if m != method]
+    profile.preferred_methods = _json.dumps(current, ensure_ascii=False)
+    await session.flush()
+    return current
+
+
+async def get_payments(session: AsyncSession, user_id: int, limit: int = 20) -> list:
+    """История платежей пользователя."""
+    from app.database.models import Payment
+    stmt = (
+        select(Payment)
+        .where(Payment.user_id == user_id)
+        .order_by(Payment.created_at.desc())
+        .limit(limit)
+    )
+    return list((await session.execute(stmt)).scalars().all())

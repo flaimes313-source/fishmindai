@@ -1,6 +1,6 @@
 """
 Профиль пользователя: просмотр, редактирование (регион, часовой пояс,
-рыба, способы ловли, опыт, уведомления), удаление данных.
+рыба, способы ловли, опыт, уведомления), тарифы, платежи, удаление данных.
 """
 from __future__ import annotations
 
@@ -15,17 +15,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import DEFAULT_TIMEZONE, PlanType, TEXTS
 from app.keyboards.profile import (
+    FISH_OPTIONS,
+    METHOD_OPTIONS,
     back_to_profile_kb,
     delete_confirm_kb,
     experience_kb,
+    fish_kb,
+    methods_kb,
+    payments_back_kb,
     profile_kb,
+    tariffs_kb,
     timezone_kb,
 )
 from app.services.user_service import (
+    add_favorite_fish,
+    add_preferred_method,
     delete_all_user_data,
+    get_payments,
     get_profile,
     get_subscription,
     get_user,
+    remove_favorite_fish,
+    remove_preferred_method,
     set_experience,
     set_region,
     toggle_notifications,
@@ -38,8 +49,6 @@ router = Router(name="profile")
 
 class ProfileStates(StatesGroup):
     waiting_region = State()
-    waiting_fish = State()
-    waiting_methods = State()
 
 
 def _tz_label(tz_id: str | None) -> str:
@@ -52,12 +61,29 @@ def _tz_label(tz_id: str | None) -> str:
     return tz_id
 
 
+def _json_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [str(x) for x in data]
+    except Exception:
+        pass
+    return []
+
+
 def _format_profile(user, profile, subscription) -> str:
     region = profile.region if profile and profile.region else "не указан"
     exp_map = {"novice": "Новичок", "amateur": "Любитель", "pro": "Опытный"}
     exp = exp_map.get(profile.experience_level, "не указан") if profile else "не указан"
     notif = "вкл" if (profile and profile.notifications_enabled) else "выкл"
     tz = _tz_label(profile.timezone if profile else None)
+    fish = _json_list(profile.favorite_fish if profile else None)
+    methods = _json_list(profile.preferred_methods if profile else None)
+
+    fish_str = ", ".join(fish) if fish else "не указаны"
+    methods_str = ", ".join(methods) if methods else "не указаны"
 
     plan = subscription.plan.value if subscription else "free"
     plan_label = "PRO" if plan == PlanType.PRO.value else "FREE"
@@ -74,11 +100,20 @@ def _format_profile(user, profile, subscription) -> str:
         f"📅 Регистрация: {user.created_at.strftime('%d.%m.%Y')}\n"
         f"📍 Регион: {region}\n"
         f"🌍 Часовой пояс: {tz}\n"
+        f"🐟 Любимые рыбы: {fish_str}\n"
+        f"🎣 Способы ловли: {methods_str}\n"
         f"📊 Опыт: {exp}\n"
         f"🔔 Уведомления: {notif}\n\n"
         f"⭐ Тариф: <b>{plan_label}</b>\n"
         f"📆 Действует до: {expires}"
     )
+
+
+async def _safe_edit(call: CallbackQuery, text: str, reply_markup=None) -> None:
+    try:
+        await call.message.edit_text(text, reply_markup=reply_markup)
+    except Exception:
+        pass
 
 
 async def show_profile(message: Message, session: AsyncSession | None = None) -> None:
@@ -108,13 +143,7 @@ async def cb_back(call: CallbackQuery, session: AsyncSession) -> None:
         await call.answer("Нажмите /start", show_alert=True); return
     profile = await get_profile(session, user.id)
     subscription = await get_subscription(session, user.id)
-    try:
-        await call.message.edit_text(
-            _format_profile(user, profile, subscription),
-            reply_markup=profile_kb(),
-        )
-    except Exception:
-        pass
+    await _safe_edit(call, _format_profile(user, profile, subscription), profile_kb())
     await call.answer()
 
 
@@ -127,21 +156,16 @@ async def cb_toggle_notifications(call: CallbackQuery, session: AsyncSession) ->
     await call.answer(f"Уведомления: {'вкл' if new_value else 'выкл'}")
     profile = await get_profile(session, user.id)
     subscription = await get_subscription(session, user.id)
-    try:
-        await call.message.edit_text(
-            _format_profile(user, profile, subscription),
-            reply_markup=profile_kb(),
-        )
-    except Exception:
-        pass
+    await _safe_edit(call, _format_profile(user, profile, subscription), profile_kb())
 
 
 # ---------- Регион ----------
 @router.callback_query(F.data == "profile:edit_region")
 async def cb_edit_region(call: CallbackQuery, state: FSMContext) -> None:
-    await call.message.edit_text(
+    await _safe_edit(
+        call,
         "📍 Введите ваш регион или основной водоём (например: «Санкт-Петербург», «Подмосковье»):",
-        reply_markup=back_to_profile_kb(),
+        back_to_profile_kb(),
     )
     await state.set_state(ProfileStates.waiting_region)
     await call.answer()
@@ -164,10 +188,7 @@ async def process_region(message: Message, state: FSMContext, session: AsyncSess
 # ---------- Часовой пояс ----------
 @router.callback_query(F.data == "profile:edit_timezone")
 async def cb_edit_timezone(call: CallbackQuery) -> None:
-    await call.message.edit_text(
-        "🌍 Выберите ваш часовой пояс:",
-        reply_markup=timezone_kb(),
-    )
+    await _safe_edit(call, "🌍 Выберите ваш часовой пояс:", timezone_kb())
     await call.answer()
 
 
@@ -184,22 +205,13 @@ async def cb_set_timezone(call: CallbackQuery, session: AsyncSession) -> None:
     await session.flush()
     await call.answer(f"Часовой пояс: {_tz_label(tz_id)}")
     subscription = await get_subscription(session, user.id)
-    try:
-        await call.message.edit_text(
-            _format_profile(user, profile, subscription),
-            reply_markup=profile_kb(),
-        )
-    except Exception:
-        pass
+    await _safe_edit(call, _format_profile(user, profile, subscription), profile_kb())
 
 
 # ---------- Опыт ----------
 @router.callback_query(F.data == "profile:edit_experience")
 async def cb_edit_experience(call: CallbackQuery) -> None:
-    await call.message.edit_text(
-        "📊 Выберите ваш уровень опыта:",
-        reply_markup=experience_kb(),
-    )
+    await _safe_edit(call, "📊 Выберите ваш уровень опыта:", experience_kb())
     await call.answer()
 
 
@@ -216,43 +228,153 @@ async def cb_set_experience(call: CallbackQuery, session: AsyncSession) -> None:
     await call.answer("Сохранено")
     profile = await get_profile(session, user.id)
     subscription = await get_subscription(session, user.id)
-    try:
-        await call.message.edit_text(
-            _format_profile(user, profile, subscription),
-            reply_markup=profile_kb(),
-        )
-    except Exception:
-        pass
+    await _safe_edit(call, _format_profile(user, profile, subscription), profile_kb())
 
 
-# ---------- Рыба и способы ловли (заглушки-заготовки) ----------
+# ---------- Любимые рыбы ----------
 @router.callback_query(F.data == "profile:edit_fish")
-async def cb_edit_fish(call: CallbackQuery) -> None:
-    await call.answer("Редактирование любимых рыб появится позже", show_alert=True)
+async def cb_edit_fish(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    profile = await get_profile(session, user.id)
+    selected = _json_list(profile.favorite_fish if profile else None)
+    await _safe_edit(
+        call,
+        "🐟 <b>Любимые рыбы</b>\nОтметьте виды (нажмите для переключения):",
+        fish_kb(selected),
+    )
+    await call.answer()
 
 
+@router.callback_query(F.data.startswith("profile:fish:"))
+async def cb_toggle_fish(call: CallbackQuery, session: AsyncSession) -> None:
+    fish = call.data.split(":", 2)[2]
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    profile = await get_profile(session, user.id)
+    current = _json_list(profile.favorite_fish if profile else None)
+    if fish in current:
+        current = await remove_favorite_fish(session, user.id, fish)
+    else:
+        current = await add_favorite_fish(session, user.id, fish)
+    await call.answer()
+    await _safe_edit(
+        call,
+        "🐟 <b>Любимые рыбы</b>\nОтметьте виды (нажмите для переключения):",
+        fish_kb(current),
+    )
+
+
+# ---------- Способы ловли ----------
 @router.callback_query(F.data == "profile:edit_methods")
-async def cb_edit_methods(call: CallbackQuery) -> None:
-    await call.answer("Редактирование способов ловли появится позже", show_alert=True)
+async def cb_edit_methods(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    profile = await get_profile(session, user.id)
+    selected = _json_list(profile.preferred_methods if profile else None)
+    await _safe_edit(
+        call,
+        "🎣 <b>Способы ловли</b>\nОтметьте предпочитаемые:",
+        methods_kb(selected),
+    )
+    await call.answer()
 
 
-# ---------- Тариф / платежи (заглушки до этапа оплаты) ----------
+@router.callback_query(F.data.startswith("profile:method:"))
+async def cb_toggle_method(call: CallbackQuery, session: AsyncSession) -> None:
+    method = call.data.split(":", 2)[2]
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    profile = await get_profile(session, user.id)
+    current = _json_list(profile.preferred_methods if profile else None)
+    if method in current:
+        current = await remove_preferred_method(session, user.id, method)
+    else:
+        current = await add_preferred_method(session, user.id, method)
+    await call.answer()
+    await _safe_edit(
+        call,
+        "🎣 <b>Способы ловли</b>\nОтметьте предпочитаемые:",
+        methods_kb(current),
+    )
+
+
+# ---------- Тарифы ----------
 @router.callback_query(F.data == "profile:tariff")
-async def cb_tariff(call: CallbackQuery) -> None:
-    await call.answer("Раздел тарифов появится позже", show_alert=True)
+async def cb_tariff(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    sub = await get_subscription(session, user.id)
+    plan = sub.plan.value if sub else "free"
+    plan_label = "PRO" if plan == PlanType.PRO.value else "FREE"
+    expires = "—"
+    if sub and sub.expires_at:
+        expires = sub.expires_at.strftime("%d.%m.%Y")
+    elif sub and plan == PlanType.PRO.value:
+        expires = "бессрочно"
+
+    text = (
+        f"⭐ <b>Ваш тариф: {plan_label}</b>\n"
+        f"📆 Действует до: {expires}\n\n"
+        f"<b>FREE (0 ₽):</b>\n"
+        f"• 2 AI-запроса в день\n"
+        f"• 1 прогноз в день\n"
+        f"• 1 фотоанализ в день\n\n"
+        f"<b>PRO (499 ₽ / 30 дней):</b>\n"
+        f"• 30 AI-запросов в день\n"
+        f"• 10 прогнозов в день\n"
+        f"• 10 фотоанализов в день\n"
+        f"• Расширенные рекомендации\n"
+        f"• Приоритетный доступ\n\n"
+        f"<i>Оплата через ЮKassa будет доступна в ближайшем обновлении.</i>"
+    )
+    await _safe_edit(call, text, tariffs_kb())
+    await call.answer()
 
 
+@router.callback_query(F.data == "tariff:pro_info")
+async def cb_tariff_pro_info(call: CallbackQuery) -> None:
+    await call.answer("PRO включает 30 AI-запросов в день и расширенные рекомендации", show_alert=True)
+
+
+@router.callback_query(F.data == "tariff:buy_pro")
+async def cb_tariff_buy(call: CallbackQuery) -> None:
+    await call.answer("Оплата через ЮKassa появится в ближайшем обновлении", show_alert=True)
+
+
+# ---------- История платежей ----------
 @router.callback_query(F.data == "profile:payments")
-async def cb_payments(call: CallbackQuery) -> None:
-    await call.answer("История платежей появится после подключения оплаты", show_alert=True)
+async def cb_payments(call: CallbackQuery, session: AsyncSession) -> None:
+    user = await get_user(session, call.from_user.id)
+    if not user:
+        await call.answer("Нажмите /start", show_alert=True); return
+    payments = await get_payments(session, user.id, limit=20)
+    if not payments:
+        text = "💳 <b>История платежей</b>\n\nПлатежей пока нет."
+    else:
+        lines = ["💳 <b>История платежей</b>\n"]
+        for p in payments:
+            ts = p.created_at.strftime("%d.%m.%Y %H:%M")
+            lines.append(
+                f"• {ts} — {p.amount} {p.currency} — {p.status.value} ({p.provider.value})"
+            )
+        text = "\n".join(lines)
+    await _safe_edit(call, text[:4000], payments_back_kb())
+    await call.answer()
 
 
 # ---------- Удаление данных ----------
 @router.callback_query(F.data == "profile:delete_all")
 async def cb_delete_all(call: CallbackQuery) -> None:
-    await call.message.edit_text(
+    await _safe_edit(
+        call,
         TEXTS["profile_delete_confirm"],
-        reply_markup=delete_confirm_kb(),
+        delete_confirm_kb(),
     )
     await call.answer()
 
@@ -263,12 +385,9 @@ async def cb_delete_cancel(call: CallbackQuery, session: AsyncSession) -> None:
     if user:
         profile = await get_profile(session, user.id)
         subscription = await get_subscription(session, user.id)
-        await call.message.edit_text(
-            _format_profile(user, profile, subscription),
-            reply_markup=profile_kb(),
-        )
+        await _safe_edit(call, _format_profile(user, profile, subscription), profile_kb())
     else:
-        await call.message.edit_text("Удаление отменено.")
+        await _safe_edit(call, "Удаление отменено.")
     await call.answer()
 
 
@@ -276,5 +395,5 @@ async def cb_delete_cancel(call: CallbackQuery, session: AsyncSession) -> None:
 async def cb_delete_confirm(call: CallbackQuery, session: AsyncSession) -> None:
     stats = await delete_all_user_data(session, call.from_user.id)
     logger.info("User %s deleted all data: %s", call.from_user.id, stats)
-    await call.message.edit_text(TEXTS["profile_delete_done"], reply_markup=None)
+    await _safe_edit(call, TEXTS["profile_delete_done"], None)
     await call.answer("Данные удалены")

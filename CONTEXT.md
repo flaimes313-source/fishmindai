@@ -608,3 +608,24 @@ ALTER TABLE ad_campaigns ADD COLUMN IF NOT EXISTS keywords TEXT;
 **SQL-миграция (выполнить на BotHost):**
 ```sql
 ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS timezone VARCHAR(64);
+
+
+---
+
+## 🗂 Этап 11.5 — Дневник (фикс), Поддержка (ответ), История, Рыбы, Способы ловли, Тарифы, Платежи
+
+**Исправления:**
+- `diary.py`: `_safe_edit` (try/except) — кнопка «◀️ Назад» и «❌ Отмена» больше не падают с `message is not modified`.
+- `support.py`: админу приходит обращение с inline-кнопкой «✉️ Ответить» (`support:reply:{user_id}`). Админ вводит ответ (FSM) → сообщение уходит пользователю.
+
+**Новые функции:**
+- `profile.py`: любимые рыбы (multi-select inline), способы ловли (multi-select inline), тариф (экран + заглушка оплаты), история платежей (список из `payments`).
+- `user_service.py`: `add_favorite_fish`, `remove_favorite_fish`, `add_preferred_method`, `remove_preferred_method`, `get_payments`.
+- `keyboards/profile.py`: `fish_kb`, `methods_kb`, `tariffs_kb`, `payments_back_kb`.
+
+**История запросов:**
+- `history.py`: полный код (список, просмотр, удаление, «Продолжить»).
+
+**Файлы:**
+- `app/handlers/diary.py`, `app/handlers/support.py`, `app/handlers/profile.py`, `app/handlers/history.py`
+- `app/services/user_service.py`, `app/keyboards/profile.py`

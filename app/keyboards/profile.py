@@ -1,5 +1,5 @@
 """
-Клавиатуры профиля: настройки, часовой пояс, удаление данных.
+Клавиатуры профиля.
 """
 from __future__ import annotations
 
@@ -33,7 +33,6 @@ def delete_confirm_kb() -> InlineKeyboardMarkup:
 
 
 def timezone_kb() -> InlineKeyboardMarkup:
-    """Список часовых поясов."""
     builder = InlineKeyboardBuilder()
     for tz_id, tz_label in TIMEZONES:
         builder.button(text=tz_label, callback_data=f"profile:tz:{tz_id}")
@@ -53,6 +52,51 @@ def experience_kb() -> InlineKeyboardMarkup:
 
 
 def back_to_profile_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="◀️ Назад", callback_data="profile:back")
+    return builder.as_markup()
+
+
+# ---------- Любимые рыбы ----------
+FISH_OPTIONS = ["Щука", "Окунь", "Судак", "Карп", "Карась", "Лещ", "Сом", "Форель", "Налим"]
+
+
+def fish_kb(selected: list[str]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for f in FISH_OPTIONS:
+        mark = "✅ " if f in selected else "▫️ "
+        builder.button(text=f"{mark}{f}", callback_data=f"profile:fish:{f}")
+    builder.button(text="◀️ Назад", callback_data="profile:back")
+    builder.adjust(2, 2, 2, 2, 1, 1)
+    return builder.as_markup()
+
+
+# ---------- Способы ловли ----------
+METHOD_OPTIONS = ["Спиннинг", "Фидер", "Поплавок", "Карпфишинг", "Троллинг", "Зимняя ловля"]
+
+
+def methods_kb(selected: list[str]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for m in METHOD_OPTIONS:
+        mark = "✅ " if m in selected else "▫️ "
+        builder.button(text=f"{mark}{m}", callback_data=f"profile:method:{m}")
+    builder.button(text="◀️ Назад", callback_data="profile:back")
+    builder.adjust(2, 2, 2, 1)
+    return builder.as_markup()
+
+
+# ---------- Тарифы ----------
+def tariffs_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="⭐ Оформить PRO (499 ₽)", callback_data="tariff:buy_pro")
+    builder.button(text="ℹ️ Что входит в PRO", callback_data="tariff:pro_info")
+    builder.button(text="◀️ Назад", callback_data="profile:back")
+    builder.adjust(1, 1, 1)
+    return builder.as_markup()
+
+
+# ---------- Платежи ----------
+def payments_back_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="◀️ Назад", callback_data="profile:back")
     return builder.as_markup()
