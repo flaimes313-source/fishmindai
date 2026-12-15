@@ -1,10 +1,10 @@
 """
 Оркестратор AI.
 - Гибкая логика для справочных вопросов и прогнозов.
-- Извлечение места: явные названия, алиасы, приоритет текущего текста.
-- Контекст: история передаётся ТОЛЬКО если это уточнение/продолжение,
-  а не новый самостоятельный вопрос. Короткие общие фразы («хочу на рыбалку»)
-  не должны цеплять старую тему (карп).
+- «Недалеко от дома» → запрос прогноза, место из профиля (регион/город),
+  иначе уточняем населённый пункт.
+- Универсально для любого региона.
+- История передаётся только для уточнений/продолжений.
 """
 from __future__ import annotations
 
@@ -40,7 +40,9 @@ _FORECAST_KEYWORDS = [
     "завтра", "сегодня", "послезавтра", "прогноз", "клёв", "клев",
     "поеду", "еду", "планирую", "собираюсь", "выезд", "поездка",
     "что посоветуешь", "как подготовиться", "на какую дату",
-    "на рыбалку", "на рыбалке", "хочу на рыбалку", "недалеко от дома",
+    "на рыбалку", "на рыбалке", "хочу на рыбалку",
+    "недалеко от дома", "рядом с домом", "недалеко", "дома",
+    "в своём регионе", "в своем регионе",
 ]
 
 _REFERENCE_KEYWORDS = [
@@ -49,7 +51,6 @@ _REFERENCE_KEYWORDS = [
     "распространена", "распространение",
 ]
 
-# Слова-указатели на продолжение предыдущей темы
 _CONTINUATION_MARKERS = [
     "а он", "а она", "а оно", "а они", "а что с ним", "а как с ним",
     "а если там", "а в нём", "а в нем", "а про него", "а про неё",
@@ -58,7 +59,6 @@ _CONTINUATION_MARKERS = [
     "а ещё", "а еще", "и что", "а дальше", "тогда",
 ]
 
-# Признаки самостоятельного нового вопроса
 _STANDALONE_HINTS = [
     "хочу", "планирую", "собираюсь", "поеду", "еду",
     "подскажи", "посоветуй", "расскажи про",
@@ -89,7 +89,6 @@ def _wants_forecast(text: str) -> bool:
 
 
 def _is_continuation(text: str) -> bool:
-    """Является ли запрос продолжением предыдущей темы."""
     low = text.lower().strip()
     if low in _RELATIVE_DATES:
         return True
@@ -99,25 +98,17 @@ def _is_continuation(text: str) -> bool:
 
 
 def _is_standalone(text: str) -> bool:
-    """Явно новый самостоятельный вопрос."""
     low = text.lower()
     return any(h in low for h in _STANDALONE_HINTS)
 
 
 def _should_pass_history(text: str, is_reference: bool) -> bool:
-    """
-    История передаётся только если:
-    - это не справочный вопрос, И
-    - запрос короткий (уточнение вроде «Завтра») ИЛИ содержит маркеры продолжения,
-    - и не является явно новым самостоятельным вопросом.
-    """
     if is_reference:
         return False
     if _is_standalone(text):
         return False
     if _is_continuation(text):
         return True
-    # Короткий запрос (1–3 слова) — считаем уточнением
     words = [w for w in re.split(r"\s+", text.strip()) if w]
     if len(words) <= 3:
         return True
@@ -189,7 +180,6 @@ async def _resolve_location(
     if loc is not None:
         return loc
 
-    # История — только если запрос похож на уточнение
     if history and _is_continuation(text):
         for msg in reversed(history):
             content = msg.get("content", "")
@@ -213,7 +203,7 @@ def _build_context(user: Optional[User], profile: Optional[UserProfile]) -> str:
     parts = []
     if profile:
         if profile.region:
-            parts.append(f"Регион пользователя: {profile.region}.")
+            parts.append(f"Регион/город пользователя: {profile.region}.")
         if profile.experience_level:
             exp_map = {"novice": "новичок", "amateur": "любитель", "pro": "опытный"}
             parts.append(f"Уровень опыта: {exp_map.get(profile.experience_level, profile.experience_level)}.")
@@ -248,9 +238,9 @@ async def process_text(
             if resolved is None:
                 return (
                     scenario,
-                    "Я не смог определить место рыбалки. "
-                    "Уточните, пожалуйста, конкретный населённый пункт или водоём "
-                    "(например: «под Санкт-Петербургом», «озеро Селигер»).",
+                    "Уточните, пожалуйста, ваш населённый пункт или регион — "
+                    "я подберу водоёмы и рекомендации рядом с вами "
+                    "(например: «Москва», «Санкт-Петербург», «Казань», «озеро Селигер»).",
                     {},
                 )
             if date_str is None:
@@ -277,7 +267,8 @@ async def process_text(
             system += (
                 "\n\nАктуальные данные о погоде (Open-Meteo):\n"
                 f"{format_forecast_for_ai(fc)}\n"
-                "Используй эти данные. Не выдумывай другие погодные параметры."
+                "Используй эти данные. Не выдумывай другие погодные параметры. "
+                "Дай рекомендации по водоёмам и тактике рядом с указанным местом."
             )
             logger.info("Weather data injected for %s on %s", resolved.name, date_str)
         else:
@@ -303,7 +294,6 @@ async def process_text(
 
     messages: list[dict] = [{"role": "system", "content": system}]
 
-    # История — только если это уточнение/продолжение и не справочный вопрос
     if history and _should_pass_history(text, is_reference):
         clean_history = [
             msg for msg in history
