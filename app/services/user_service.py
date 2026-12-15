@@ -1,7 +1,6 @@
 """
-Сервис пользователя: профиль, настройки, удаление данных (ТЗ п. 5.1),
-управление PRO-доступом (бессрочный белый список),
-статистика и расчёт стоимости GigaChat,
+Сервис пользователя: профиль, настройки, удаление данных,
+PRO-доступ, статистика и стоимость GigaChat по моделям,
 детальные настройки уведомлений.
 """
 from __future__ import annotations
@@ -14,7 +13,7 @@ from typing import Optional
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import ConsentStatus, PlanType, SubscriptionStatus
+from app.constants import PlanType, SubscriptionStatus
 from app.database.models import (
     AIConversation,
     AIMessage,
@@ -41,26 +40,33 @@ PRICE_PER_1K_TOKENS = {
 }
 
 
+def _calc_cost(tokens: int, model: str | None) -> float:
+    """Стоимость токенов по модели (₽). Fallback — тариф Pro."""
+    if tokens <= 0:
+        return 0.0
+    price = PRICE_PER_1K_TOKENS.get(model or "", None)
+    if price is None:
+        price = PRICE_PER_1K_TOKENS["GigaChat-Pro"]
+    return (tokens / 1000) * price
+
+
 # ============================================================
 # ЧТЕНИЕ ПРОФИЛЯ
 # ============================================================
 
 async def get_user(session: AsyncSession, telegram_id: int) -> Optional[User]:
     stmt = select(User).where(User.telegram_id == telegram_id, User.is_deleted.is_(False))
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none()
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def get_profile(session: AsyncSession, user_id: int) -> Optional[UserProfile]:
     stmt = select(UserProfile).where(UserProfile.user_id == user_id)
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none()
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def get_subscription(session: AsyncSession, user_id: int) -> Optional[Subscription]:
     stmt = select(Subscription).where(Subscription.user_id == user_id)
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none()
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def get_all_users(session: AsyncSession, limit: int = 20, offset: int = 0) -> list[User]:
@@ -71,8 +77,7 @@ async def get_all_users(session: AsyncSession, limit: int = 20, offset: int = 0)
         .limit(limit)
         .offset(offset)
     )
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return list((await session.execute(stmt)).scalars().all())
 
 
 # ============================================================
@@ -137,20 +142,6 @@ async def set_fishing_reminder_time(session: AsyncSession, user_id: int, time_st
     profile.fishing_reminder_time = time_str
     await session.flush()
     return True
-
-
-async def set_favorite_fish(session: AsyncSession, user_id: int, fish_list: list[str]) -> None:
-    payload = json.dumps(fish_list, ensure_ascii=False)
-    await session.execute(
-        update(UserProfile).where(UserProfile.user_id == user_id).values(favorite_fish=payload)
-    )
-
-
-async def set_preferred_methods(session: AsyncSession, user_id: int, methods: list[str]) -> None:
-    payload = json.dumps(methods, ensure_ascii=False)
-    await session.execute(
-        update(UserProfile).where(UserProfile.user_id == user_id).values(preferred_methods=payload)
-    )
 
 
 async def add_favorite_fish(session: AsyncSession, user_id: int, fish: str) -> list[str]:
@@ -220,7 +211,7 @@ async def remove_preferred_method(session: AsyncSession, user_id: int, method: s
 
 
 # ============================================================
-# УДАЛЕНИЕ ВСЕХ ДАННЫХ
+# УДАЛЕНИЕ ДАННЫХ
 # ============================================================
 
 async def delete_all_user_data(session: AsyncSession, telegram_id: int) -> dict[str, int]:
@@ -243,43 +234,31 @@ async def delete_all_user_data(session: AsyncSession, telegram_id: int) -> dict[
         await session.execute(delete(AIConversation).where(AIConversation.user_id == user_id))
         stats["ai_conversations"] = len(conv_ids)
 
-        usage_stmt = delete(AIUsage).where(AIUsage.user_id == user_id)
-        stats["ai_usage"] = (await session.execute(usage_stmt)).rowcount or 0
-
-        pay_stmt = delete(Payment).where(Payment.user_id == user_id)
-        stats["payments"] = (await session.execute(pay_stmt)).rowcount or 0
-
+        stats["ai_usage"] = (await session.execute(delete(AIUsage).where(AIUsage.user_id == user_id))).rowcount or 0
+        stats["payments"] = (await session.execute(delete(Payment).where(Payment.user_id == user_id))).rowcount or 0
         await session.execute(delete(Subscription).where(Subscription.user_id == user_id))
         await session.execute(delete(UserProfile).where(UserProfile.user_id == user_id))
         await session.execute(delete(User).where(User.id == user_id))
 
-    consent_stmt = delete(UserConsent).where(UserConsent.telegram_id == telegram_id)
-    stats["user_consents"] = (await session.execute(consent_stmt)).rowcount or 0
-
+    stats["user_consents"] = (await session.execute(delete(UserConsent).where(UserConsent.telegram_id == telegram_id))).rowcount or 0
     await session.flush()
     logger.info("Deleted all data for telegram_id=%s: %s", telegram_id, stats)
     return stats
 
 
 # ============================================================
-# УПРАВЛЕНИЕ PRO (БЕССРОЧНЫЙ БЕЛЫЙ СПИСОК)
+# УПРАВЛЕНИЕ PRO
 # ============================================================
 
 async def grant_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> bool:
     user = await get_user(session, telegram_id)
     if user is None:
         return False
-
     sub = await get_subscription(session, user.id)
     if sub is None:
-        sub = Subscription(
-            user_id=user.id,
-            plan=PlanType.FREE,
-            status=SubscriptionStatus.ACTIVE,
-        )
+        sub = Subscription(user_id=user.id, plan=PlanType.FREE, status=SubscriptionStatus.ACTIVE)
         session.add(sub)
         await session.flush()
-
     sub.plan = PlanType.PRO
     sub.status = SubscriptionStatus.ACTIVE
     sub.expires_at = None
@@ -298,7 +277,7 @@ async def revoke_pro_by_telegram_id(session: AsyncSession, telegram_id: int) -> 
     sub.plan = PlanType.FREE
     sub.expires_at = None
     await session.flush()
-    logger.info("revoke_pro: telegram_id=%s switched to FREE", telegram_id)
+    logger.info("revoke_pro: telegram_id=%s -> FREE", telegram_id)
     return True
 
 
@@ -315,8 +294,7 @@ async def get_all_pro_users(session: AsyncSession) -> list[User]:
         )
         .order_by(User.created_at.desc())
     )
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return list((await session.execute(stmt)).scalars().all())
 
 
 # ============================================================
@@ -328,21 +306,20 @@ async def get_user_stats(session: AsyncSession, telegram_id: int) -> dict:
     if not user:
         return {}
 
-    usage_stmt = select(
-        func.count(AIUsage.id),
-        func.sum(case((AIUsage.success.is_(True), 1), else_=0)),
-        func.sum(AIUsage.tokens_in),
-        func.sum(AIUsage.tokens_out),
-    ).where(AIUsage.user_id == user.id)
-    row = (await session.execute(usage_stmt)).first()
-    total_requests = row[0] or 0
-    success_requests = row[1] or 0
-    tokens_in = row[2] or 0
-    tokens_out = row[3] or 0
+    usage_rows = list(
+        (await session.execute(select(AIUsage).where(AIUsage.user_id == user.id))).scalars().all()
+    )
+
+    total_requests = len(usage_rows)
+    success_requests = sum(1 for u in usage_rows if u.success)
+    tokens_in = sum((u.tokens_in or 0) for u in usage_rows)
+    tokens_out = sum((u.tokens_out or 0) for u in usage_rows)
     total_tokens = tokens_in + tokens_out
 
-    price_per_1k = PRICE_PER_1K_TOKENS.get("GigaChat-Pro", 0.5)
-    cost_rub = (total_tokens / 1000) * price_per_1k
+    cost_rub = 0.0
+    for u in usage_rows:
+        t = (u.tokens_in or 0) + (u.tokens_out or 0)
+        cost_rub += _calc_cost(t, u.model)
 
     recent_stmt = (
         select(AIUsage)
@@ -365,6 +342,11 @@ async def get_user_stats(session: AsyncSession, telegram_id: int) -> dict:
 
 
 async def get_global_stats(session: AsyncSession) -> dict:
+    now = datetime.now(timezone.utc)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = now - timedelta(days=7)
+    month_start = now - timedelta(days=30)
+
     total_users = (
         await session.execute(select(func.count(User.id)).where(User.is_deleted.is_(False)))
     ).scalar() or 0
@@ -378,22 +360,23 @@ async def get_global_stats(session: AsyncSession) -> dict:
         )
     ).scalar() or 0
 
-    total_requests = (
-        await session.execute(select(func.count(AIUsage.id)))
-    ).scalar() or 0
+    all_usage = list((await session.execute(select(AIUsage))).scalars().all())
 
-    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    today_requests = (
-        await session.execute(
-            select(func.count(AIUsage.id)).where(AIUsage.created_at >= today_start)
-        )
-    ).scalar() or 0
+    total_requests = len(all_usage)
+    total_tokens = sum(((u.tokens_in or 0) + (u.tokens_out or 0)) for u in all_usage)
+    total_cost = sum(_calc_cost((u.tokens_in or 0) + (u.tokens_out or 0), u.model) for u in all_usage)
 
-    total_tokens = (
-        await session.execute(
-            select(func.coalesce(func.sum(AIUsage.tokens_in), 0) + func.coalesce(func.sum(AIUsage.tokens_out), 0))
-        )
-    ).scalar() or 0
+    today_requests = sum(1 for u in all_usage if u.created_at >= today_start)
+
+    week_rows = [u for u in all_usage if u.created_at >= week_start]
+    week_requests = len(week_rows)
+    week_tokens = sum(((u.tokens_in or 0) + (u.tokens_out or 0)) for u in week_rows)
+    week_cost = sum(_calc_cost((u.tokens_in or 0) + (u.tokens_out or 0), u.model) for u in week_rows)
+
+    month_rows = [u for u in all_usage if u.created_at >= month_start]
+    month_requests = len(month_rows)
+    month_tokens = sum(((u.tokens_in or 0) + (u.tokens_out or 0)) for u in month_rows)
+    month_cost = sum(_calc_cost((u.tokens_in or 0) + (u.tokens_out or 0), u.model) for u in month_rows)
 
     return {
         "total_users": total_users,
@@ -401,6 +384,13 @@ async def get_global_stats(session: AsyncSession) -> dict:
         "total_requests": total_requests,
         "today_requests": today_requests,
         "total_tokens": total_tokens,
+        "total_cost_rub": round(total_cost, 2),
+        "week_requests": week_requests,
+        "week_tokens": week_tokens,
+        "week_cost_rub": round(week_cost, 2),
+        "month_requests": month_requests,
+        "month_tokens": month_tokens,
+        "month_cost_rub": round(month_cost, 2),
     }
 
 

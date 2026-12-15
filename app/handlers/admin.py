@@ -1,10 +1,11 @@
 """
-Админ-панель: PRO, пользователи, статистика, реклама (вкл/выкл/удалить),
-настройки, рассылка. Доступ только для ADMIN_TELEGRAM_IDS.
+Админ-панель: PRO, пользователи, статистика (с ценой и срезами неделя/месяц),
+реклама (вкл/выкл/удалить), рассылка, настройки-заглушка.
 """
 from __future__ import annotations
 
 import logging
+from zoneinfo import ZoneInfo
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
@@ -39,10 +40,12 @@ from app.services.user_service import (
     get_all_pro_users,
     get_all_users,
     get_global_stats,
+    get_profile,
     get_user_stats,
     grant_pro_by_telegram_id,
     revoke_pro_by_telegram_id,
 )
+
 
 logger = logging.getLogger(__name__)
 router = Router(name="admin")
@@ -61,6 +64,16 @@ class AdminStates(StatesGroup):
     waiting_for_mailing_button_text = State()
     waiting_for_mailing_button_url = State()
     waiting_for_personal_msg_text = State()
+
+
+def _local_time(dt, tz_name: str | None):
+    """Переводит datetime в часовой пояс пользователя (или оставляет UTC)."""
+    try:
+        if tz_name:
+            return dt.astimezone(ZoneInfo(tz_name))
+    except Exception:
+        pass
+    return dt
 
 
 # ============================================================
@@ -127,10 +140,14 @@ async def cb_user_detail(call: CallbackQuery, session: AsyncSession) -> None:
         return
 
     u = stats["user"]
+    profile = await get_profile(session, u.id)
+    tz_name = profile.timezone if profile else None
     blocked = "🚫 Заблокировал" if u.is_blocked else "✅ Активен"
+
     recent_lines = []
     for r in stats["recent"]:
-        ts = r.created_at.strftime("%d.%m %H:%M")
+        local_dt = _local_time(r.created_at, tz_name)
+        ts = local_dt.strftime("%d.%m %H:%M")
         status = "✅" if r.success else "❌"
         tokens = f"{r.tokens_in or 0}+{r.tokens_out or 0}"
         recent_lines.append(f"{status} {ts} | {r.kind} | токены: {tokens}")
@@ -138,13 +155,15 @@ async def cb_user_detail(call: CallbackQuery, session: AsyncSession) -> None:
     text = (
         f"👤 <b>{u.first_name or '—'}</b> (@{u.username or '—'})\n"
         f"🆔 <code>{u.telegram_id}</code>\n"
-        f"📅 Регистрация: {u.created_at.strftime('%d.%m.%Y')}\n"
+        f"📅 Регистрация: {_local_time(u.created_at, tz_name).strftime('%d.%m.%Y')}\n"
+        f"🌍 Часовой пояс: {tz_name or 'UTC'}\n"
         f"Статус: {blocked}\n\n"
         f"📊 <b>Статистика:</b>\n"
         f"• Запросов: {stats['total_requests']} (успешных: {stats['success_requests']})\n"
         f"• Токены: {stats['tokens_in']} in + {stats['tokens_out']} out = <b>{stats['total_tokens']}</b>\n"
         f"• Стоимость: <b>{stats['cost_rub']} ₽</b>\n\n"
-        f"📝 <b>Последние запросы:</b>\n" + ("\n".join(recent_lines) if recent_lines else "—")
+        f"📝 <b>Последние запросы (время в TZ пользователя):</b>\n"
+        + ("\n".join(recent_lines) if recent_lines else "—")
     )
     try:
         await call.message.edit_text(text, reply_markup=admin_user_detail_kb(telegram_id))
@@ -188,10 +207,21 @@ async def cb_stats(call: CallbackQuery, session: AsyncSession) -> None:
     text = (
         f"📊 <b>Общая статистика</b>\n\n"
         f"Пользователей: <b>{stats['total_users']}</b>\n"
-        f"Активных PRO: <b>{stats['total_pro']}</b>\n"
-        f"Всего запросов: <b>{stats['total_requests']}</b>\n"
-        f"Запросов сегодня: <b>{stats['today_requests']}</b>\n"
-        f"Всего токенов: <b>{stats['total_tokens']}</b>"
+        f"Активных PRO: <b>{stats['total_pro']}</b>\n\n"
+        f"<b>Всего:</b>\n"
+        f"• Запросов: <b>{stats['total_requests']}</b>\n"
+        f"• Токенов: <b>{stats['total_tokens']}</b>\n"
+        f"• Стоимость: <b>{stats['total_cost_rub']} ₽</b>\n\n"
+        f"<b>Сегодня:</b>\n"
+        f"• Запросов: <b>{stats['today_requests']}</b>\n\n"
+        f"<b>За 7 дней:</b>\n"
+        f"• Запросов: <b>{stats['week_requests']}</b>\n"
+        f"• Токенов: <b>{stats['week_tokens']}</b>\n"
+        f"• Стоимость: <b>{stats['week_cost_rub']} ₽</b>\n\n"
+        f"<b>За 30 дней:</b>\n"
+        f"• Запросов: <b>{stats['month_requests']}</b>\n"
+        f"• Токенов: <b>{stats['month_tokens']}</b>\n"
+        f"• Стоимость: <b>{stats['month_cost_rub']} ₽</b>"
     )
     try:
         await call.message.edit_text(text, reply_markup=admin_menu_kb())
@@ -298,7 +328,6 @@ async def cb_ads(call: CallbackQuery, session: AsyncSession) -> None:
     await call.answer()
 
 
-# --- ВАЖНО: Фильтр исключает toggle и delete, чтобы не перехватывать их ---
 @router.callback_query(
     F.data.startswith("admin:ad:")
     & ~F.data.contains("toggle")
@@ -317,7 +346,6 @@ async def cb_ad_detail(call: CallbackQuery, session: AsyncSession) -> None:
     if camp is None:
         await call.answer("Кампания не найдена", show_alert=True)
         return
-
     is_active = camp.is_active
     status_text = "🟢 Активна" if is_active else "🔴 На паузе"
 
@@ -344,8 +372,6 @@ async def cb_ad_toggle(call: CallbackQuery, session: AsyncSession) -> None:
         return
     new_status = await toggle_campaign_status(session, campaign_id)
     await call.answer("Включено ✅" if new_status else "Выключено ⏸")
-    
-    # Перерисовываем карточку (вызываем логику cb_ad_detail вручную)
     camp = await get_campaign(session, campaign_id)
     stats = await get_campaign_stats(session, campaign_id)
     if camp:
@@ -358,7 +384,9 @@ async def cb_ad_toggle(call: CallbackQuery, session: AsyncSession) -> None:
             f"<i>Данные обновлены</i>"
         )
         try:
-            await call.message.edit_text(text, reply_markup=admin_ad_detail_kb(campaign_id, camp.is_active))
+            await call.message.edit_text(
+                text, reply_markup=admin_ad_detail_kb(campaign_id, camp.is_active)
+            )
         except Exception:
             pass
 
@@ -370,7 +398,6 @@ async def cb_ad_delete_confirm(call: CallbackQuery) -> None:
     except (ValueError, IndexError):
         await call.answer("Ошибка", show_alert=True)
         return
-
     try:
         await call.message.edit_text(
             f"⚠️ <b>Вы уверены, что хотите удалить кампанию #{campaign_id}?</b>\n\n"
@@ -389,7 +416,6 @@ async def cb_ad_delete(call: CallbackQuery, session: AsyncSession) -> None:
     except (ValueError, IndexError):
         await call.answer("Ошибка", show_alert=True)
         return
-
     success = await delete_campaign(session, campaign_id)
     if success:
         await call.answer("Удалено")
@@ -484,16 +510,10 @@ async def cb_mailing_type(call: CallbackQuery, state: FSMContext) -> None:
     mail_type = call.data.split(":")[3]
     await state.update_data(mail_type=mail_type)
     if mail_type == "photo":
-        await call.message.edit_text(
-            "Отправьте фото для рассылки:",
-            reply_markup=admin_cancel_kb(),
-        )
+        await call.message.edit_text("Отправьте фото для рассылки:", reply_markup=admin_cancel_kb())
         await state.set_state(AdminStates.waiting_for_mailing_photo)
     else:
-        await call.message.edit_text(
-            "Введите текст рассылки:",
-            reply_markup=admin_cancel_kb(),
-        )
+        await call.message.edit_text("Введите текст рассылки:", reply_markup=admin_cancel_kb())
         await state.set_state(AdminStates.waiting_for_mailing_text)
     await call.answer()
 
@@ -501,10 +521,7 @@ async def cb_mailing_type(call: CallbackQuery, state: FSMContext) -> None:
 @router.message(AdminStates.waiting_for_mailing_photo, F.photo)
 async def process_mailing_photo(message: Message, state: FSMContext) -> None:
     await state.update_data(photo_file_id=message.photo[-1].file_id)
-    await message.answer(
-        "Фото получено. Введите подпись (текст под фото):",
-        reply_markup=admin_cancel_kb(),
-    )
+    await message.answer("Фото получено. Введите подпись (текст под фото):", reply_markup=admin_cancel_kb())
     await state.set_state(AdminStates.waiting_for_mailing_text)
 
 
@@ -532,10 +549,7 @@ async def process_mailing_button_text(message: Message, state: FSMContext) -> No
     raw = (message.text or "").strip()
     if raw == "/skip":
         await state.update_data(button_text=None, button_url=None)
-        await message.answer(
-            "Выберите аудиторию для рассылки:",
-            reply_markup=admin_mailing_audience_kb(),
-        )
+        await message.answer("Выберите аудиторию для рассылки:", reply_markup=admin_mailing_audience_kb())
         await state.set_state(None)
         return
     if not raw:
@@ -553,10 +567,7 @@ async def process_mailing_button_url(message: Message, state: FSMContext) -> Non
         await message.answer("URL должен начинаться с http:// или https://. Введите снова:")
         return
     await state.update_data(button_url=url)
-    await message.answer(
-        "Выберите аудиторию для рассылки:",
-        reply_markup=admin_mailing_audience_kb(),
-    )
+    await message.answer("Выберите аудиторию для рассылки:", reply_markup=admin_mailing_audience_kb())
     await state.set_state(None)
 
 

@@ -3,6 +3,7 @@
 - OAuth2, кэш токена, SSL-сертификат Минцифры.
 - Текст: /chat/completions (OpenAI-формат).
 - Фото: загрузка в /files → attachments в /chat/completions.
+- Возвращает usage с моделью.
 """
 from __future__ import annotations
 
@@ -94,20 +95,11 @@ class GigaChatAdapter:
                 await self._fetch_token()
             return self._access_token  # type: ignore[return-value]
 
-    # ---------- Загрузка файла в GigaChat ----------
     async def upload_file(self, image_bytes: bytes, filename: str = "image.jpg") -> str:
-        """
-        Загружает изображение в хранилище GigaChat.
-        Возвращает file_id, который потом передаётся в attachments.
-        """
         token = await self._get_token()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        }
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         timeout = aiohttp.ClientTimeout(total=60)
 
-        # Определяем MIME по сигнатуре (Telegram часто отдаёт octet-stream)
         mime = "image/jpeg"
         if image_bytes[:8] == b"\x89PNG\r\n\x1a\n":
             mime = "image/png"
@@ -136,9 +128,7 @@ class GigaChatAdapter:
         logger.info("GigaChat file uploaded: %s (%s)", file_id, mime)
         return file_id
 
-    # ---------- Удаление файла из хранилища ----------
     async def delete_file(self, file_id: str) -> None:
-        """Удаляет файл из хранилища GigaChat (чтобы не копились)."""
         token = await self._get_token()
         headers = {"Authorization": f"Bearer {token}"}
         url = f"{settings.gigachat_api_url}/files/{file_id}/delete"
@@ -151,7 +141,6 @@ class GigaChatAdapter:
             except Exception:
                 logger.exception("GigaChat delete file error")
 
-    # ---------- Chat (текст) ----------
     async def chat(
         self,
         messages: list[dict[str, Any]],
@@ -185,13 +174,13 @@ class GigaChatAdapter:
                         token = await self._get_token()
                         headers["Authorization"] = f"Bearer {token}"
                         async with session.post(url, headers=headers, json=payload) as retry:
-                            return await self._parse_response(retry)
-                    return await self._parse_response(resp)
+                            return await self._parse_response(retry, model)
+                    return await self._parse_response(resp, model)
             except aiohttp.ClientError as e:
                 logger.exception("GigaChat chat network error")
                 raise AIAdapterError(f"Chat network error: {e}") from e
 
-    async def _parse_response(self, resp: aiohttp.ClientResponse) -> tuple[str, dict]:
+    async def _parse_response(self, resp: aiohttp.ClientResponse, model: str) -> tuple[str, dict]:
         if resp.status != 200:
             body = await resp.text()
             logger.error("GigaChat chat failed: %s %s", resp.status, body[:500])
@@ -202,21 +191,17 @@ class GigaChatAdapter:
         except (KeyError, IndexError, TypeError) as e:
             logger.error("GigaChat parse error: %s; payload=%s", e, str(data)[:500])
             raise AIAdapterError(f"Parse error: {e}") from e
-        usage = data.get("usage", {})
+        usage = data.get("usage", {}) or {}
+        usage["model"] = data.get("model") or model
         logger.debug("GigaChat OK: usage=%s", usage)
         return content.strip(), usage
 
-    # ---------- Chat с изображением (через attachments) ----------
     async def chat_with_image(
         self,
         text: str,
         image_bytes: bytes,
         model: Optional[str] = None,
     ) -> tuple[str, dict]:
-        """
-        Загружает изображение в GigaChat /files, затем отправляет
-        сообщение с attachments=[file_id].
-        """
         file_id = await self.upload_file(image_bytes)
         try:
             model = model or settings.gigachat_model_vision
@@ -229,7 +214,6 @@ class GigaChatAdapter:
             ]
             return await self.chat(messages=messages, model=model)
         finally:
-            # Убираем файл из хранилища, чтобы не копился
             await self.delete_file(file_id)
 
 

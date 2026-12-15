@@ -3,7 +3,7 @@
 - Проверка лимита.
 - Сохранение сообщений.
 - Запрос к оркестратору.
-- Сохранение usage (токены).
+- Сохранение usage (токены + модель).
 - Конвертация Markdown → HTML.
 - Показ релевантной рекламы (после ответа AI).
 """
@@ -51,7 +51,6 @@ async def _maybe_send_ad(
     user_id: int | None,
     query_text: str,
 ) -> None:
-    """Ищет релевантную рекламу и отправляет её отдельным сообщением."""
     campaign = await get_relevant_campaign(session, query_text)
     if not campaign:
         return
@@ -78,7 +77,6 @@ async def _maybe_send_ad(
 
 @router.message(F.photo)
 async def handle_photo(message: Message, session: AsyncSession) -> None:
-    """Обработка фото."""
     user = message.from_user
     if user is None:
         return
@@ -140,6 +138,7 @@ async def handle_photo(message: Message, session: AsyncSession) -> None:
         session, db_user.id, AIRequestKind.PHOTO.value, scenario=scenario, success=True,
         tokens_in=usage.get("prompt_tokens"),
         tokens_out=usage.get("completion_tokens"),
+        model=usage.get("model"),
     )
 
     await message.answer(markdown_to_html(answer)[:4000])
@@ -147,15 +146,12 @@ async def handle_photo(message: Message, session: AsyncSession) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_text(message: Message, session: AsyncSession) -> None:
-    """Обработка текста (кроме команд и кнопок меню)."""
     user = message.from_user
     if user is None:
         return
 
     text = (message.text or "").strip()
-    if not text:
-        return
-    if _is_main_menu_button(text):
+    if not text or _is_main_menu_button(text):
         return
 
     db_user = await get_user(session, user.id)
@@ -196,17 +192,16 @@ async def handle_text(message: Message, session: AsyncSession) -> None:
         session, db_user.id, AIRequestKind.TEXT.value, scenario=scenario, success=True,
         tokens_in=usage.get("prompt_tokens"),
         tokens_out=usage.get("completion_tokens"),
+        model=usage.get("model"),
     )
 
     await message.answer(markdown_to_html(answer)[:4000])
 
-    # --- Реклама (после ответа AI) ---
     await _maybe_send_ad(message, session, db_user.id, text)
 
 
 @router.callback_query(F.data.startswith("ad:click:"))
 async def handle_ad_click(call: CallbackQuery, session: AsyncSession) -> None:
-    """Учёт клика по рекламе."""
     if call.data is None or call.from_user is None:
         return
     try:

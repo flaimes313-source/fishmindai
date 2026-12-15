@@ -25,12 +25,9 @@ from app.database.base import Base, IDMixin, TimestampMixin
 # ============================================================
 
 class User(Base, IDMixin, TimestampMixin):
-    """Пользователь Telegram."""
     __tablename__ = "users"
 
-    telegram_id: Mapped[int] = mapped_column(
-        BigInteger, unique=True, index=True, nullable=False
-    )
+    telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True, nullable=False)
     username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     first_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     last_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
@@ -62,7 +59,6 @@ class User(Base, IDMixin, TimestampMixin):
 
 
 class UserProfile(Base, IDMixin, TimestampMixin):
-    """Профиль пользователя (регион, опыт, предпочтения, часовой пояс, уведомления)."""
     __tablename__ = "user_profiles"
 
     user_id: Mapped[int] = mapped_column(
@@ -75,7 +71,6 @@ class UserProfile(Base, IDMixin, TimestampMixin):
     experience_level: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    # Детальные уведомления
     weather_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     weather_notify_time: Mapped[str] = mapped_column(String(5), default="08:00", nullable=False)
     fishing_reminders_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -186,6 +181,7 @@ class AIUsage(Base, IDMixin):
     )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     scenario: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     tokens_in: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     tokens_out: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     success: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

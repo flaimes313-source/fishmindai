@@ -1,5 +1,5 @@
 """
-Упрощённая проверка лимитов AI-запросов.
+Упрощённая проверка лимитов AI-запросов + запись usage с моделью.
 """
 from __future__ import annotations
 
@@ -27,7 +27,9 @@ def _today_start_msk() -> datetime:
 async def get_today_ai_count(session: AsyncSession, user_id: int) -> int:
     start = _today_start_msk()
     stmt = select(func.count(AIUsage.id)).where(
-        AIUsage.user_id == user_id, AIUsage.created_at >= start, AIUsage.success.is_(True)
+        AIUsage.user_id == user_id,
+        AIUsage.created_at >= start,
+        AIUsage.success.is_(True),
     )
     result = await session.execute(stmt)
     return int(result.scalar_one() or 0)
@@ -47,7 +49,7 @@ async def get_user_plan(session: AsyncSession, user_id: int) -> str:
 
 
 async def get_daily_limit(plan: str) -> int:
-    if plan == PlanType.PRO.value:
+    if plan in (PlanType.PRO.value, PlanType.PRO_6M.value):
         return settings.pro_ai_requests_per_day
     if plan == PlanType.PREMIUM.value:
         return 100
@@ -70,6 +72,7 @@ async def record_usage(
     error_message: str | None = None,
     tokens_in: Optional[int] = None,
     tokens_out: Optional[int] = None,
+    model: Optional[str] = None,
 ) -> AIUsage:
     usage = AIUsage(
         user_id=user_id,
@@ -79,6 +82,7 @@ async def record_usage(
         error_message=error_message,
         tokens_in=tokens_in,
         tokens_out=tokens_out,
+        model=model,
     )
     session.add(usage)
     await session.flush()

@@ -743,3 +743,32 @@ ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS fishing_reminder_time VARCHAR
 - удалён хендлер `cb_notif_sub_info`.
 
 **Подписка продолжает работать** (уведомления за 3 дня и при истечении — в `notification_service.py`), просто пользователю эта строка не показывается.
+# 🛠 Этап 14.5 — Стоимость по моделям, TZ в админке, статистика недели/месяца
+
+**SQL-миграция (BotHost):**
+```sql
+ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS model VARCHAR(64);
+
+Изменения:
+
+    models.py → AIUsage.model (String(64), nullable).
+
+    adapter.py → _parse_response добавляет usage["model"] = data.get("model") or model.
+
+    limits.py → record_usage(..., model: Optional[str] = None).
+
+    ai_chat.py → передаёт model=usage.get("model") в record_usage.
+
+    user_service.py:
+
+        _calc_cost(tokens, model) — стоимость по модели (fallback Pro).
+
+        get_user_stats — стоимость по моделям.
+
+        get_global_stats — total_cost_rub, week_*, month_*.
+
+    admin.py:
+
+        cb_stats — стоимость за всё / 7 дней / 30 дней.
+
+        cb_user_detail — время в TZ пользователя (ZoneInfo(profile.timezone)), строка «Часовой пояс».
