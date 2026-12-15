@@ -42,7 +42,6 @@ from app.services.user_service import (
     set_region,
     set_weather_notify_time,
     toggle_fishing_reminders,
-    toggle_notifications,
     toggle_weather_notifications,
 )
 
@@ -173,8 +172,7 @@ async def cb_notif_menu(call: CallbackQuery, session: AsyncSession) -> None:
         f"🌤 Погода: {'вкл' if profile.weather_notifications_enabled else 'выкл'} "
         f"(в {profile.weather_notify_time})\n"
         f"📔 Напоминания о рыбалке: {'вкл' if profile.fishing_reminders_enabled else 'выкл'} "
-        f"(в {profile.fishing_reminder_time})\n"
-        "⏳ Окончание подписки: всегда вкл"
+        f"(в {profile.fishing_reminder_time})"
     )
     await _safe_edit(call, text, notifications_kb(profile))
     await call.answer()
@@ -187,7 +185,6 @@ async def cb_notif_weather_toggle(call: CallbackQuery, session: AsyncSession) ->
         await call.answer("Нажмите /start", show_alert=True); return
     new_val = await toggle_weather_notifications(session, user.id)
     await call.answer("🌤 Погода: вкл" if new_val else "🌤 Погода: выкл")
-    profile = await get_profile(session, user.id)
     await cb_notif_menu(call, session)
 
 
@@ -249,11 +246,6 @@ async def cb_notif_fishing_time_set(call: CallbackQuery, session: AsyncSession) 
     await set_fishing_reminder_time(session, user.id, time_str)
     await call.answer(f"Время рыбалки: {time_str}")
     await cb_notif_menu(call, session)
-
-
-@router.callback_query(F.data == "profile:notif:sub_info")
-async def cb_notif_sub_info(call: CallbackQuery) -> None:
-    await call.answer("Уведомления об окончании подписки включены всегда", show_alert=True)
 
 
 # ---------- Регион ----------

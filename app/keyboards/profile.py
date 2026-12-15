@@ -128,7 +128,6 @@ def notifications_kb(profile) -> InlineKeyboardMarkup:
         callback_data="profile:notif:fishing_toggle",
     )
     builder.button(text="🕒 Время рыбалки", callback_data="profile:notif:fishing_time")
-    builder.button(text="ℹ️ Подписка: всегда вкл", callback_data="profile:notif:sub_info")
     builder.button(text="◀️ Назад", callback_data="profile:back")
     builder.adjust(1)
     return builder.as_markup()

@@ -713,3 +713,33 @@ async def get_weather_for_request(city: str, date: str) -> Optional[WeatherForec
     if loc is None:
         return None
     return await get_forecast(loc, date)
+
+---
+
+## 🔔 Детальные уведомления + заметка о прокси
+
+**Уведомления:**
+- `UserProfile`: `weather_notifications_enabled`, `weather_notify_time`, `fishing_reminders_enabled`, `fishing_reminder_time`.
+- Подписка — всегда вкл (не переключается).
+- В профиле: «🔔 Уведомления» → детальное меню (`notifications_kb`).
+- Выбор времени: `08:00`, `09:00`, `12:00`, `18:00`, `20:00`.
+- `notification_service.py` учитывает новые поля при отправке.
+
+**SQL-миграция:**
+```sql
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS weather_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS weather_notify_time VARCHAR(5) NOT NULL DEFAULT '08:00';
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS fishing_reminders_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS fishing_reminder_time VARCHAR(5) NOT NULL DEFAULT '08:00';
+
+---
+
+## 🔄 Правка: убрана строка «Подписка: всегда вкл»
+
+**`app/keyboards/profile.py`:** из `notifications_kb` удалена кнопка `profile:notif:sub_info`.
+
+**`app/handlers/profile.py`:**
+- из текста `cb_notif_menu` удалена строка «⏳ Окончание подписки: всегда вкл»;
+- удалён хендлер `cb_notif_sub_info`.
+
+**Подписка продолжает работать** (уведомления за 3 дня и при истечении — в `notification_service.py`), просто пользователю эта строка не показывается.
