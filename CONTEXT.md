@@ -793,3 +793,20 @@ ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS model VARCHAR(64);
 - В `fishing_expert` — явное разделение: справочный вопрос vs прогноз на дату.
 
 **Файлы (полные):** `app/services/ai/orchestrator.py`, `app/services/ai/prompts.py`.
+
+---
+
+## 🐛 Исправление: геокодинг через Nominatim (кириллица)
+
+**Проблема:**
+- Open-Meteo Geocoding плохо работает с русскими топонимами: «Карелия» → Karelia (Индия), «Миасс» → не найдено.
+
+**Решение (`weather_service.py`):**
+- `_geocode_nominatim(city)` — fallback через Nominatim (OpenStreetMap).
+- В `geocode()`: если Open-Meteo вернул пусто **или** страна результата не Россия/СНГ (`_RU_COUNTRIES`) — идём в Nominatim.
+- Кэш: `geo:{city}:nominatim`.
+
+**Ожидаемый результат:**
+- «Карелия» → Карелия (Россия), а не Индия.
+- «Миасс» → Миасс (Челябинская область).
+- «Санкт-Петербург» → СПб (Россия).

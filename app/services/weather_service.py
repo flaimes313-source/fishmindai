@@ -1,9 +1,8 @@
 """
-Погодный сервис Open-Meteo.
-- Геокодинг: geocoding-api.open-meteo.com/v1/search
-- Прогноз: api.open-meteo.com/v1/forecast
+Погодный сервис.
+- Геокодинг: Open-Meteo + fallback Nominatim (OSM) для кириллицы.
+- Прогноз: Open-Meteo.
 - Кэш в памяти.
-- Алиасы (Питер → Санкт-Петербург, Карелия → Karelia).
 """
 from __future__ import annotations
 
@@ -78,10 +77,14 @@ _CITY_ALIASES: dict[str, str] = {
     "москве": "Москва",
     "екб": "Екатеринбург",
     "нск": "Новосибирск",
-    "карелия": "Karelia",
-    "карелии": "Karelia",
-    "карелию": "Karelia",
+    "карелия": "Карелия",
+    "карелии": "Карелия",
+    "карелию": "Карелия",
+    "миасс": "Миасс",
 }
+
+# Страны, которые считаем «своими» для русского запроса
+_RU_COUNTRIES = {"Россия", "Russia", "Беларусь", "Belarus", "Казахстан", "Kazakhstan"}
 
 
 def _normalize_city(city: str) -> str:
@@ -92,21 +95,17 @@ def _normalize_city(city: str) -> str:
 def _build_candidates(city: str) -> list[str]:
     city = city.strip()
     candidates = [city]
-
     norm = _normalize_city(city)
     if norm != city:
         candidates.insert(0, norm)
-
     if "-" in city:
         candidates.append(city.replace("-", " "))
     if " " in city:
         candidates.append(city.replace(" ", "-"))
-
     if not city.lower().endswith(("ия", "ии", "ию")):
         for suffix in ("ом", "ем", "ой", "ей", "у", "ю"):
             if city.lower().endswith(suffix) and len(city) > len(suffix) + 3:
                 candidates.append(city[: -len(suffix)])
-
     seen: set[str] = set()
     result: list[str] = []
     for c in candidates:
@@ -117,7 +116,63 @@ def _build_candidates(city: str) -> list[str]:
     return result
 
 
+# ---------- Nominatim (fallback) ----------
+async def _geocode_nominatim(city: str) -> Optional[GeoLocation]:
+    """Fallback-геокодер через Nominatim (OpenStreetMap)."""
+    params = {
+        "q": city,
+        "format": "jsonv2",
+        "limit": 1,
+        "addressdetails": 1,
+        "accept-language": "ru",
+    }
+    timeout = aiohttp.ClientTimeout(total=10)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        try:
+            async with session.get(
+                "https://nominatim.openstreetmap.org/search",
+                params=params,
+                headers={"User-Agent": "FishMindAI/1.0 (contact: admin@fishmind.ai)"},
+            ) as resp:
+                if resp.status != 200:
+                    logger.warning("Nominatim HTTP %s for %s", resp.status, city)
+                    return None
+                data = await resp.json()
+        except aiohttp.ClientError as e:
+            logger.warning("Nominatim network error for %s: %s", city, e)
+            return None
+
+    if not data:
+        logger.info("Nominatim: no results for %s", city)
+        return None
+
+    top = data[0]
+    address = top.get("address") or {}
+    name = (
+        address.get("city")
+        or address.get("town")
+        or address.get("village")
+        or address.get("municipality")
+        or city
+    )
+    loc = GeoLocation(
+        name=name,
+        latitude=float(top["lat"]),
+        longitude=float(top["lon"]),
+        country=address.get("country"),
+        admin1=address.get("state"),
+    )
+    logger.info("Geocode OK (Nominatim): %s -> %s (%s, %s)", city, loc.name, loc.admin1, loc.country)
+    return loc
+
+
+# ---------- Геокодинг ----------
 async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
+    """
+    Ищет координаты.
+    1) Open-Meteo (быстро).
+    2) Если пусто или страна не Россия/СНГ — Nominatim (кириллица).
+    """
     for cand in _build_candidates(city):
         key = f"geo:{cand.lower()}:{count}"
         cached = _cache_get(key)
@@ -140,21 +195,37 @@ async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
             continue
 
         r = results[0]
+        country = r.get("country")
+        # Если Open-Meteo вернул не Россия/СНГ — считаем ложным срабатыванием
+        if country and country not in _RU_COUNTRIES:
+            logger.info(
+                "Open-Meteo gave non-RU result for %s: %s (%s) — trying Nominatim",
+                city, r.get("name"), country,
+            )
+            continue
+
         loc = GeoLocation(
             name=r.get("name", cand),
             latitude=float(r["latitude"]),
             longitude=float(r["longitude"]),
-            country=r.get("country"),
+            country=country,
             admin1=r.get("admin1"),
         )
         _cache_set(key, loc)
-        logger.info("Geocode OK: %s -> %s (%s, %s)", city, loc.name, loc.admin1, loc.country)
+        logger.info("Geocode OK (Open-Meteo): %s -> %s (%s, %s)", city, loc.name, loc.admin1, loc.country)
         return loc
 
-    logger.info("Geocode: city not found: %s", city)
+    # Fallback: Nominatim
+    loc = await _geocode_nominatim(city)
+    if loc is not None:
+        _cache_set(f"geo:{city.lower()}:nominatim", loc)
+        return loc
+
+    logger.info("Geocode: city not found (both Open-Meteo and Nominatim): %s", city)
     return None
 
 
+# ---------- Прогноз ----------
 async def get_forecast(location: GeoLocation, date: str) -> Optional[WeatherForecast]:
     key = f"fc:{location.latitude:.4f}:{location.longitude:.4f}:{date}"
     cached = _cache_get(key)
