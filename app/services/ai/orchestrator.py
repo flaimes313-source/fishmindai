@@ -1,10 +1,11 @@
 """
 Оркестратор AI.
-- Универсально для любого региона и любого населённого пункта.
+- Универсально для любого региона и населённого пункта.
 - Нет ручного списка городов: место извлекается после предлогов
   и по словам с заглавной буквы, затем проверяется геокодером.
-- «Хочу на рыбалку недалеко от дома» и похожие запросы ВСЕГДА уточняют
-  конкретное место в регионе пользователя (даже если регион есть в профиле).
+- Если в тексте есть явное место, но геокодер его не подтвердил —
+  НЕ откатываемся к региону профиля, а просим уточнить.
+- «Хочу на рыбалку недалеко от дома» — всегда уточняем конкретное место.
 - Справочные вопросы (ареал, водится ли) — без уточнения даты/места.
 - История передаётся только для уточнений/продолжений.
 """
@@ -70,7 +71,6 @@ _STANDALONE_HINTS = [
     "подскажи", "посоветуй", "расскажи про",
 ]
 
-# Стоп-слова, которые не являются местом (для слов с заглавной буквы)
 _STOP_WORDS = {
     "я", "ты", "он", "она", "мы", "вы", "они", "это", "тот", "эта",
     "завтра", "сегодня", "послезавтра", "вчера", "утром", "вечером",
@@ -155,14 +155,8 @@ def _extract_date(text: str) -> Optional[str]:
 
 
 def _extract_location_candidates(text: str) -> list[str]:
-    """
-    Универсальное извлечение места:
-    1) После предлогов «в/на/под/около/возле/рядом с» (+ опционально «городе/посёлке/деревне/селе/озере/реке»).
-    2) Слова с заглавной буквы (кроме стоп-слов).
-    """
     candidates: list[str] = []
 
-    # 1. После предлогов
     patterns = [
         r"(?:под|в|на|около|возле|рядом с)\s+"
         r"(?:городе|посёлке|поселке|деревне|селе|озере|реке|пруду|канале|заливе)\s+"
@@ -182,13 +176,11 @@ def _extract_location_candidates(text: str) -> list[str]:
             if c.lower() not in ignore:
                 candidates.append(c)
 
-    # 2. Слова с заглавной буквы (кроме стоп-слов)
     for m in re.finditer(r"\b([А-ЯЁ][а-яё\-]+)\b", text):
         w = m.group(1)
         if w.lower() not in _STOP_WORDS and w.lower() not in ignore:
             candidates.append(w)
 
-    # Уникальные, сохраняя порядок
     seen: set[str] = set()
     result: list[str] = []
     for c in candidates:
@@ -199,34 +191,39 @@ def _extract_location_candidates(text: str) -> list[str]:
     return result
 
 
-async def _resolve_location_from_text(text: str) -> Optional[GeoLocation]:
-    for cand in _extract_location_candidates(text):
-        if cand.lower() in _FAKE_PLACES:
-            logger.info("Fake location detected: %s", cand)
-            return None
-        loc = await geocode(cand)
-        if loc is not None:
-            return loc
-        logger.info("Location NOT found via geocode: %s", cand)
-    return None
-
-
 async def _resolve_location_explicit(
     text: str, history: Optional[list[dict[str, str]]] = None
-) -> Optional[GeoLocation]:
-    loc = await _resolve_location_from_text(text)
-    if loc is not None:
-        return loc
+) -> tuple[Optional[GeoLocation], bool]:
+    """
+    Возвращает (location, has_explicit_place).
+    has_explicit_place=True, если в тексте (или истории при продолжении)
+    было явное упоминание места, даже если геокодер его не подтвердил.
+    """
+    candidates = _extract_location_candidates(text)
+    if candidates:
+        for cand in candidates:
+            if cand.lower() in _FAKE_PLACES:
+                continue
+            loc = await geocode(cand)
+            if loc is not None:
+                return loc, True
+        return None, True
+
     if history and _is_continuation(text):
         for msg in reversed(history):
             content = msg.get("content", "")
             if not content:
                 continue
-            loc = await _resolve_location_from_text(content)
-            if loc is not None:
-                logger.info("Location found in history: %s", loc.name)
-                return loc
-    return None
+            candidates = _extract_location_candidates(content)
+            for cand in candidates:
+                if cand.lower() in _FAKE_PLACES:
+                    continue
+                loc = await geocode(cand)
+                if loc is not None:
+                    logger.info("Location found in history: %s", loc.name)
+                    return loc, True
+
+    return None, False
 
 
 async def _resolve_location_profile(profile: Optional[UserProfile]) -> Optional[GeoLocation]:
@@ -283,16 +280,24 @@ async def process_text(
 
     if scenario == AIScenario.FISHING_EXPERT.value and not is_reference:
         date_str = _extract_date(text)
-        explicit = await _resolve_location_explicit(text, history)
+        explicit, has_explicit = await _resolve_location_explicit(text, history)
 
         if near_home:
             if explicit is None:
                 return scenario, _clarify_location_message(profile), {}
             resolved = explicit
         else:
-            resolved = explicit
-            if resolved is None and wants_forecast:
-                resolved = await _resolve_location_profile(profile)
+            if has_explicit:
+                if explicit is None:
+                    return scenario, (
+                        "Не удалось определить указанное место. "
+                        "Уточните, пожалуйста, город или населённый пункт."
+                    ), {}
+                resolved = explicit
+            else:
+                resolved = None
+                if wants_forecast:
+                    resolved = await _resolve_location_profile(profile)
 
         if wants_forecast:
             if resolved is None:

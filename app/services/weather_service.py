@@ -3,6 +3,8 @@
 - Геокодинг: Open-Meteo + fallback Nominatim (OSM) для кириллицы.
 - Прогноз: Open-Meteo.
 - Кэш в памяти.
+- Алиасы для разговорных названий.
+- Фильтр не-РФ результатов (для русских запросов).
 """
 from __future__ import annotations
 
@@ -80,10 +82,13 @@ _CITY_ALIASES: dict[str, str] = {
     "карелия": "Карелия",
     "карелии": "Карелия",
     "карелию": "Карелия",
+    "череповец": "Череповец",
+    "череповце": "Череповец",
+    "череповца": "Череповец",
     "миасс": "Миасс",
+    "миассе": "Миасс",
 }
 
-# Страны, которые считаем «своими» для русского запроса
 _RU_COUNTRIES = {"Россия", "Russia", "Беларусь", "Belarus", "Казахстан", "Kazakhstan"}
 
 
@@ -155,11 +160,16 @@ async def _geocode_nominatim(city: str) -> Optional[GeoLocation]:
         or address.get("municipality")
         or city
     )
+    country = address.get("country")
+    if country and country not in _RU_COUNTRIES:
+        logger.info("Nominatim gave non-RU result for %s: %s (%s)", city, name, country)
+        return None
+
     loc = GeoLocation(
         name=name,
         latitude=float(top["lat"]),
         longitude=float(top["lon"]),
-        country=address.get("country"),
+        country=country,
         admin1=address.get("state"),
     )
     logger.info("Geocode OK (Nominatim): %s -> %s (%s, %s)", city, loc.name, loc.admin1, loc.country)
@@ -171,7 +181,7 @@ async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
     """
     Ищет координаты.
     1) Open-Meteo (быстро).
-    2) Если пусто или страна не Россия/СНГ — Nominatim (кириллица).
+    2) Если пусто или страна не РФ/СНГ — Nominatim (кириллица).
     """
     for cand in _build_candidates(city):
         key = f"geo:{cand.lower()}:{count}"
@@ -196,7 +206,6 @@ async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
 
         r = results[0]
         country = r.get("country")
-        # Если Open-Meteo вернул не Россия/СНГ — считаем ложным срабатыванием
         if country and country not in _RU_COUNTRIES:
             logger.info(
                 "Open-Meteo gave non-RU result for %s: %s (%s) — trying Nominatim",
@@ -215,7 +224,6 @@ async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
         logger.info("Geocode OK (Open-Meteo): %s -> %s (%s, %s)", city, loc.name, loc.admin1, loc.country)
         return loc
 
-    # Fallback: Nominatim
     loc = await _geocode_nominatim(city)
     if loc is not None:
         _cache_set(f"geo:{city.lower()}:nominatim", loc)
