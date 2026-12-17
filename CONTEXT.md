@@ -879,3 +879,21 @@ ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS model VARCHAR(64);
 - AI отвечает по реальным названиям.
 
 **Файлы (полные):** `app/services/weather_service.py`, `app/services/ai/orchestrator.py`.
+
+---
+
+## 🌊 Водоёмы с расстоянием + запрет «нет погоды» при уточнении даты
+
+**Проблемы:**
+- AI писал «нет актуальной информации по погоде», когда мы ещё только уточняли дату.
+- Не было расстояний от города до водоёмов.
+
+**Решение:**
+- `weather_service.py`:
+  - `get_waterbodies_near` возвращает `list[tuple[str, float]]` — (название, расстояние_км) по Haversine.
+  - Overpass: `out center tags` (координаты для way/relation).
+- `orchestrator.py`:
+  - В промпт передаются водоёмы с расстоянием: `Название — ~N км`.
+  - При уточнении даты — явный запрет: «НЕ говори о погоде, только спроси дату».
+
+**Файлы (полные):** `app/services/weather_service.py`, `app/services/ai/orchestrator.py`.

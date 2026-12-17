@@ -2,14 +2,14 @@
 Погодный сервис.
 - Геокодинг: Nominatim (OSM) основной + Open-Meteo fallback.
 - Прогноз: Open-Meteo.
-- Водоёмы рядом: Overpass API (OSM).
+- Водоёмы рядом: Overpass API (OSM) с расстояниями.
 - Кэш в памяти.
 - Универсально для любого города/деревни России (и СНГ).
-- Фильтр страны: только РФ/СНГ.
 """
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -68,7 +68,6 @@ def _cache_set(key: str, value: object) -> None:
     _CACHE[key] = (time.time(), value)
 
 
-# ---------- Алиасы только для разговорных названий ----------
 _CITY_ALIASES: dict[str, str] = {
     "питер": "Санкт-Петербург",
     "питере": "Санкт-Петербург",
@@ -90,7 +89,18 @@ def _normalize_city(city: str) -> str:
     return _CITY_ALIASES.get(low, city.strip())
 
 
-# ---------- Nominatim (основной для кириллицы) ----------
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Расстояние между двумя точками (км)."""
+    r = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+# ---------- Nominatim ----------
 async def _geocode_nominatim(city: str) -> Optional[GeoLocation]:
     params = {
         "q": city,
@@ -146,7 +156,7 @@ async def _geocode_nominatim(city: str) -> Optional[GeoLocation]:
     return loc
 
 
-# ---------- Open-Meteo (fallback) ----------
+# ---------- Open-Meteo ----------
 async def _geocode_open_meteo(city: str) -> Optional[GeoLocation]:
     params = {"name": city, "count": 1, "language": "ru", "format": "json"}
     timeout = aiohttp.ClientTimeout(total=10)
@@ -180,7 +190,6 @@ async def _geocode_open_meteo(city: str) -> Optional[GeoLocation]:
     return loc
 
 
-# ---------- Геокодинг ----------
 async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
     norm = _normalize_city(city)
 
@@ -208,11 +217,13 @@ async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
     return None
 
 
-# ---------- Overpass: водоёмы рядом ----------
-async def get_waterbodies_near(lat: float, lon: float, radius_km: int = 50) -> list[str]:
+# ---------- Overpass: водоёмы рядом с расстоянием ----------
+async def get_waterbodies_near(
+    lat: float, lon: float, radius_km: int = 50
+) -> list[tuple[str, float]]:
     """
-    Ищет водоёмы рядом с координатами через Overpass API (OpenStreetMap).
-    Возвращает список названий (до 10).
+    Ищет водоёмы рядом с координатами через Overpass API (OSM).
+    Возвращает список (название, расстояние_км), до 10.
     """
     radius_m = radius_km * 1000
     query = f"""
@@ -225,7 +236,7 @@ async def get_waterbodies_near(lat: float, lon: float, radius_km: int = 50) -> l
       relation["waterway"="river"](around:{radius_m},{lat},{lon});
       way["landuse"="reservoir"](around:{radius_m},{lat},{lon});
     );
-    out tags 20;
+    out center tags 20;
     """
     timeout = aiohttp.ClientTimeout(total=20)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -243,16 +254,31 @@ async def get_waterbodies_near(lat: float, lon: float, radius_km: int = 50) -> l
             logger.warning("Overpass network error: %s", e)
             return []
 
-    names: list[str] = []
+    result: list[tuple[str, float]] = []
+    seen: set[str] = set()
     for el in data.get("elements", []):
         tags = el.get("tags") or {}
         name = tags.get("name") or tags.get("name:ru")
-        if name and name not in names:
-            names.append(name)
-        if len(names) >= 10:
-            break
-    logger.info("Overpass found %d waterbodies near (%.4f, %.4f)", len(names), lat, lon)
-    return names
+        if not name or name in seen:
+            continue
+        seen.add(name)
+
+        # Координаты: node → lat/lon, way/relation → center
+        if "lat" in el and "lon" in el:
+            wlat, wlon = float(el["lat"]), float(el["lon"])
+        elif "center" in el:
+            wlat, wlon = float(el["center"]["lat"]), float(el["center"]["lon"])
+        else:
+            continue
+
+        dist_km = _haversine_km(lat, lon, wlat, wlon)
+        result.append((name, round(dist_km, 1)))
+
+    # Сортируем по расстоянию
+    result.sort(key=lambda x: x[1])
+    result = result[:10]
+    logger.info("Overpass found %d waterbodies near (%.4f, %.4f)", len(result), lat, lon)
+    return result
 
 
 # ---------- Прогноз ----------

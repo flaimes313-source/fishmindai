@@ -1,14 +1,8 @@
 """
 Оркестратор AI.
-- Универсально для любого региона и населённого пункта.
-- Место извлекается ТОЛЬКО после предлогов (в/на/под/около/возле/рядом с)
-  + опционально «городе/посёлке/деревне/селе/озере/реке/пруду/канале/заливе».
-- НЕ захватываем любые слова с заглавной (глаголы, вводные).
-- Если в тексте есть явное место, но геокодер не подтвердил —
-  НЕ откатываемся к профилю, а просим уточнить.
-- «Недалеко от дома» — всегда уточняем конкретное место.
-- Справочные вопросы — без уточнения даты/места.
-- История передаётся только для уточнений/продолжений.
+- Универсально для любого региона/населённого пункта.
+- Водоёмы рядом — Overpass с расстоянием (км).
+- При уточнении даты — явно запрещаем AI говорить о погоде.
 """
 from __future__ import annotations
 
@@ -24,7 +18,13 @@ from app.database.models import User, UserProfile
 from app.services.ai.adapter import AIAdapterError, adapter
 from app.services.ai.prompts import get_system_prompt
 from app.services.ai.scenarios import detect_scenario
-from app.services.weather_service import GeoLocation, format_forecast_for_ai, geocode, get_forecast
+from app.services.weather_service import (
+    GeoLocation,
+    format_forecast_for_ai,
+    geocode,
+    get_forecast,
+    get_waterbodies_near,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,6 @@ _STANDALONE_HINTS = [
     "подскажи", "посоветуй", "расскажи про",
 ]
 
-# Слова, которые НЕ могут быть местом (глаголы, вводные, общие)
 _STOP_WORDS = {
     "я", "ты", "он", "она", "мы", "вы", "они", "это", "тот", "эта",
     "завтра", "сегодня", "послезавтра", "вчера", "утром", "вечером",
@@ -159,12 +158,6 @@ def _extract_date(text: str) -> Optional[str]:
 
 
 def _extract_location_candidates(text: str) -> list[str]:
-    """
-    Извлекает кандидатов места ТОЛЬКО после предлогов:
-    «в/на/под/около/возле/рядом с» + опционально
-    «городе/посёлке/деревне/селе/озере/реке/пруду/канале/заливе».
-    НЕ захватывает любые слова с заглавной буквы.
-    """
     candidates: list[str] = []
 
     patterns = [
@@ -303,13 +296,19 @@ async def process_text(
             if resolved is None:
                 return scenario, _clarify_location_message(profile), {}
             if date_str is None:
-                return (
-                    scenario,
+                # Уточняем дату — запрещаем AI говорить о погоде
+                date_question = (
                     f"Место понял: {resolved.name}. "
                     "А на какую дату планируете рыбалку? "
-                    "Напишите, например: «завтра», «в субботу» или «2026-12-15».",
-                    {},
+                    "Напишите, например: «завтра», «в субботу» или «2026-12-15»."
                 )
+                system += (
+                    "\n\nВАЖНО: сейчас ты ТОЛЬКО уточняешь дату. "
+                    "НЕ говори о погоде, не пиши «нет данных о погоде», "
+                    "не давай рекомендаций по погоде. Просто задай вопрос о дате."
+                )
+                return scenario, date_question, {}
+
             try:
                 fc = await get_forecast(location=resolved, date=date_str)
                 if fc is None:
@@ -326,10 +325,25 @@ async def process_text(
             system += (
                 "\n\nАктуальные данные о погоде (Open-Meteo):\n"
                 f"{format_forecast_for_ai(fc)}\n"
-                "Используй эти данные. Не выдумывай другие погодные параметры. "
-                "Дай рекомендации по водоёмам и тактике рядом с указанным местом."
+                "Используй эти данные. Не выдумывай другие погодные параметры."
             )
             logger.info("Weather data injected for %s on %s", resolved.name, date_str)
+
+            # Водоёмы рядом с расстоянием
+            try:
+                waterbodies = await get_waterbodies_near(resolved.latitude, resolved.longitude)
+            except Exception:
+                logger.exception("Overpass error")
+                waterbodies = []
+            if waterbodies:
+                lines = [f"{name} — ~{dist} км" for name, dist in waterbodies]
+                system += (
+                    "\n\nРеальные водоёмы рядом с указанным местом (из OpenStreetMap, с расстоянием):\n"
+                    + "\n".join(lines)
+                    + "\nИспользуй ТОЛЬКО эти названия водоёмов и указывай расстояние от города. "
+                    "Не выдумывай другие."
+                )
+                logger.info("Waterbodies injected: %d", len(waterbodies))
         else:
             system += (
                 "\n\nЭто справочный/общий вопрос о рыбалке. "
