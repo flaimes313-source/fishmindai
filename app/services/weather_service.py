@@ -1,7 +1,8 @@
 """
 Погодный сервис.
-- Геокодинг: Nominatim (OSM) как основной для кириллицы + Open-Meteo как fallback.
+- Геокодинг: Nominatim (OSM) основной + Open-Meteo fallback.
 - Прогноз: Open-Meteo.
+- Водоёмы рядом: Overpass API (OSM).
 - Кэш в памяти.
 - Универсально для любого города/деревни России (и СНГ).
 - Фильтр страны: только РФ/СНГ.
@@ -91,10 +92,6 @@ def _normalize_city(city: str) -> str:
 
 # ---------- Nominatim (основной для кириллицы) ----------
 async def _geocode_nominatim(city: str) -> Optional[GeoLocation]:
-    """
-    Геокодер Nominatim (OSM). Хорошо понимает кириллицу и падежи.
-    Ограничиваем страну РФ/СНГ (countrycodes).
-    """
     params = {
         "q": city,
         "format": "jsonv2",
@@ -151,7 +148,6 @@ async def _geocode_nominatim(city: str) -> Optional[GeoLocation]:
 
 # ---------- Open-Meteo (fallback) ----------
 async def _geocode_open_meteo(city: str) -> Optional[GeoLocation]:
-    """Геокодер Open-Meteo. Быстрый, но плохо с кириллицей — используем как fallback."""
     params = {"name": city, "count": 1, "language": "ru", "format": "json"}
     timeout = aiohttp.ClientTimeout(total=10)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -186,11 +182,6 @@ async def _geocode_open_meteo(city: str) -> Optional[GeoLocation]:
 
 # ---------- Геокодинг ----------
 async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
-    """
-    1) Алиасы (Питер → СПб).
-    2) Nominatim (кириллица, падежи).
-    3) Open-Meteo (fallback).
-    """
     norm = _normalize_city(city)
 
     key = f"geo:{norm.lower()}:nominatim"
@@ -215,6 +206,53 @@ async def geocode(city: str, count: int = 1) -> Optional[GeoLocation]:
 
     logger.info("Geocode: city not found (both Nominatim and Open-Meteo): %s", city)
     return None
+
+
+# ---------- Overpass: водоёмы рядом ----------
+async def get_waterbodies_near(lat: float, lon: float, radius_km: int = 50) -> list[str]:
+    """
+    Ищет водоёмы рядом с координатами через Overpass API (OpenStreetMap).
+    Возвращает список названий (до 10).
+    """
+    radius_m = radius_km * 1000
+    query = f"""
+    [out:json][timeout:15];
+    (
+      node["natural"="water"](around:{radius_m},{lat},{lon});
+      way["natural"="water"](around:{radius_m},{lat},{lon});
+      relation["natural"="water"](around:{radius_m},{lat},{lon});
+      way["waterway"="river"](around:{radius_m},{lat},{lon});
+      relation["waterway"="river"](around:{radius_m},{lat},{lon});
+      way["landuse"="reservoir"](around:{radius_m},{lat},{lon});
+    );
+    out tags 20;
+    """
+    timeout = aiohttp.ClientTimeout(total=20)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        try:
+            async with session.post(
+                "https://overpass-api.de/api/interpreter",
+                data={"data": query},
+                headers={"User-Agent": "FishMindAI/1.0 (contact: admin@fishmind.ai)"},
+            ) as resp:
+                if resp.status != 200:
+                    logger.warning("Overpass HTTP %s", resp.status)
+                    return []
+                data = await resp.json()
+        except aiohttp.ClientError as e:
+            logger.warning("Overpass network error: %s", e)
+            return []
+
+    names: list[str] = []
+    for el in data.get("elements", []):
+        tags = el.get("tags") or {}
+        name = tags.get("name") or tags.get("name:ru")
+        if name and name not in names:
+            names.append(name)
+        if len(names) >= 10:
+            break
+    logger.info("Overpass found %d waterbodies near (%.4f, %.4f)", len(names), lat, lon)
+    return names
 
 
 # ---------- Прогноз ----------
