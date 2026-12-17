@@ -914,3 +914,27 @@ ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS model VARCHAR(64);
   - При `wants_forecast` и `resolved is None` — поиск места в истории (для «какая там погода»).
 
 **Файлы (полные):** `app/services/weather_service.py`, `app/services/ai/orchestrator.py`.
+
+---
+
+## 🌐 GigaChat v2 + web_search, VK Maps Overpass, место из истории
+
+**Проблемы:**
+- Overpass таймаутил (публичные хосты перегружены).
+- «Сколько км до Увильды» → считал от Петрозаводска (профиль).
+- «Какие рядом места?» → Карелия (место не в тексте, история не использовалась).
+- Нет интернет-поиска.
+
+**Решение:**
+- `weather_service.py`:
+  - **VK Maps Overpass** (`https://maps.mail.ru/osm/tools/overpass/api/interpreter`) — российский хост, без лимитов .
+  - Кэш `_OVERPASS_CACHE` (TTL 24 ч).
+- `orchestrator.py`:
+  - Предлог **«до»** в `_extract_location_candidates`.
+  - Поиск места в истории для **любых** запросов (не только `wants_forecast`).
+- `adapter.py`:
+  - **GigaChat v2** (`/v2/chat/completions`) с `function_call: "auto"` и `functions: [{"name": "web_search"}]` [citation:8].
+  - Fallback на v1 при ошибке v2.
+  - `_parse_response_v2` — обрабатывает `content` как список или строку.
+
+**Файлы (полные):** `weather_service.py`, `orchestrator.py`, `adapter.py`.

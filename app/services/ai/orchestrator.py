@@ -1,9 +1,10 @@
 """
 Оркестратор AI.
 - Универсально для любого региона/населённого пункта.
-- Водоёмы рядом — Overpass с расстоянием (км).
+- Водоёмы рядом — Overpass с расстоянием (км), кэш 24 ч.
 - При уточнении даты — явно запрещаем AI говорить о погоде.
-- При запросе погоды («какая там погода») — место ищется и в истории.
+- Место ищется в истории для любых запросов (если не в тексте).
+- Предлог «до» для «сколько км до Увильды».
 """
 from __future__ import annotations
 
@@ -163,10 +164,10 @@ def _extract_location_candidates(text: str) -> list[str]:
     candidates: list[str] = []
 
     patterns = [
-        r"(?:под|в|на|около|возле|рядом с)\s+"
+        r"(?:под|в|на|около|возле|рядом с|до)\s+"
         r"(?:городе|посёлке|поселке|деревне|селе|озере|реке|пруду|канале|заливе)\s+"
         r"([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+){0,2})",
-        r"(?:под|в|на|около|возле|рядом с)\s+"
+        r"(?:под|в|на|около|возле|рядом с|до)\s+"
         r"([А-ЯЁ][а-яё\-]+(?:\s+[А-ЯЁ][а-яё\-]+){0,2})",
     ]
     ignore = {
@@ -294,25 +295,25 @@ async def process_text(
                 if wants_forecast:
                     resolved = await _resolve_location_profile(profile)
 
-        if wants_forecast:
-            if resolved is None and history:
-                # Поиск места в истории (для «какая там погода»)
-                for msg in reversed(history):
-                    content = msg.get("content", "")
-                    if not content:
+        # Поиск места в истории для любых запросов (если не в тексте)
+        if resolved is None and history:
+            for msg in reversed(history):
+                content = msg.get("content", "")
+                if not content:
+                    continue
+                candidates = _extract_location_candidates(content)
+                for cand in candidates:
+                    if cand.lower() in _FAKE_PLACES:
                         continue
-                    candidates = _extract_location_candidates(content)
-                    for cand in candidates:
-                        if cand.lower() in _FAKE_PLACES:
-                            continue
-                        loc = await geocode(cand)
-                        if loc is not None:
-                            resolved = loc
-                            logger.info("Location for weather found in history: %s", loc.name)
-                            break
-                    if resolved is not None:
+                    loc = await geocode(cand)
+                    if loc is not None:
+                        resolved = loc
+                        logger.info("Location found in history (any query): %s", loc.name)
                         break
+                if resolved is not None:
+                    break
 
+        if wants_forecast:
             if resolved is None:
                 return scenario, _clarify_location_message(profile), {}
 
@@ -364,6 +365,13 @@ async def process_text(
                 )
                 logger.info("Waterbodies injected: %d", len(waterbodies))
         else:
+            # Если место найдено (например, «сколько км до Увильды»), даём его в промпт
+            if resolved is not None:
+                system += (
+                    f"\n\nПользователь спрашивает про место: {resolved.name} "
+                    f"(координаты: {resolved.latitude:.4f}, {resolved.longitude:.4f}). "
+                    "Если нужны расстояния — используй эти координаты."
+                )
             system += (
                 "\n\nЭто справочный/общий вопрос о рыбалке. "
                 "Не требуй дату и не запрашивай прогноз погоды. "

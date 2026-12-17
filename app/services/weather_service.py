@@ -3,8 +3,7 @@
 - Геокодинг: Nominatim (OSM) основной + Open-Meteo fallback.
 - Прогноз: Open-Meteo.
 - Водоёмы рядом: Overpass API (OSM) с несколькими хостами (fallback),
-  расстояниями (Haversine), проверкой на HTML-ответ.
-- Кэш в памяти.
+  включая российский VK Maps (без лимитов), кэш 24 часа, расстояния (Haversine).
 - Универсально для любого города/деревни России (и СНГ).
 """
 from __future__ import annotations
@@ -54,6 +53,8 @@ class WeatherForecast:
 
 
 _CACHE: dict[str, tuple[float, object]] = {}
+_OVERPASS_CACHE: dict[str, tuple[float, list[tuple[str, float]]]] = {}
+_OVERPASS_TTL = 86400  # 24 часа
 
 
 def _cache_get(key: str) -> Optional[object]:
@@ -69,6 +70,21 @@ def _cache_get(key: str) -> Optional[object]:
 
 def _cache_set(key: str, value: object) -> None:
     _CACHE[key] = (time.time(), value)
+
+
+def _overpass_cache_get(key: str) -> Optional[list[tuple[str, float]]]:
+    item = _OVERPASS_CACHE.get(key)
+    if item is None:
+        return None
+    ts, value = item
+    if time.time() - ts > _OVERPASS_TTL:
+        _OVERPASS_CACHE.pop(key, None)
+        return None
+    return value
+
+
+def _overpass_cache_set(key: str, value: list[tuple[str, float]]) -> None:
+    _OVERPASS_CACHE[key] = (time.time(), value)
 
 
 _CITY_ALIASES: dict[str, str] = {
@@ -93,7 +109,6 @@ def _normalize_city(city: str) -> str:
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Расстояние между двумя точками (км)."""
     r = 6371.0
     p1 = math.radians(lat1)
     p2 = math.radians(lat2)
@@ -226,9 +241,14 @@ async def get_waterbodies_near(
 ) -> list[tuple[str, float]]:
     """
     Ищет водоёмы рядом с координатами через Overpass API (OSM).
-    Несколько хостов (fallback), короткий таймаут, проверка на HTML.
+    Кэш 24 часа. Несколько хостов (fallback), включая VK Maps (Россия, без лимитов).
     Возвращает список (название, расстояние_км), до 10.
     """
+    cache_key = f"wb:{lat:.3f}:{lon:.3f}:{radius_km}"
+    cached = _overpass_cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     radius_m = radius_km * 1000
     query = f"""
     [out:json][timeout:10];
@@ -243,6 +263,7 @@ async def get_waterbodies_near(
     out center tags 20;
     """
     hosts = [
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",  # VK Maps (Россия, без лимитов)
         "https://overpass-api.de/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
@@ -296,6 +317,7 @@ async def get_waterbodies_near(
 
     result.sort(key=lambda x: x[1])
     result = result[:10]
+    _overpass_cache_set(cache_key, result)
     logger.info("Overpass found %d waterbodies near (%.4f, %.4f)", len(result), lat, lon)
     return result
 
