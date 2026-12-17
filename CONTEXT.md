@@ -897,3 +897,20 @@ ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS model VARCHAR(64);
   - При уточнении даты — явный запрет: «НЕ говори о погоде, только спроси дату».
 
 **Файлы (полные):** `app/services/weather_service.py`, `app/services/ai/orchestrator.py`.
+
+---
+
+## 🐛 Overpass fallback + место из истории для погоды (полные файлы)
+
+**Проблемы:**
+- Overpass API таймаутил — публичный хост перегружен (AI-агенты).
+- «Какая там завтра погода?» → «не удалось» — место не в тексте, история не использовалась.
+
+**Решение:**
+- `weather_service.py`:
+  - `get_waterbodies_near` — 3 хоста (fallback: `overpass-api.de`, `overpass.private.coffee`, `overpass.kumi.systems`), таймаут 12 сек, проверка на HTML-ответ, `import asyncio`, `import json as _json`.
+- `orchestrator.py`:
+  - `_FORECAST_KEYWORDS` дополнены «какая погода», «какая там погода», «погода».
+  - При `wants_forecast` и `resolved is None` — поиск места в истории (для «какая там погода»).
+
+**Файлы (полные):** `app/services/weather_service.py`, `app/services/ai/orchestrator.py`.

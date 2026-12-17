@@ -3,6 +3,7 @@
 - Универсально для любого региона/населённого пункта.
 - Водоёмы рядом — Overpass с расстоянием (км).
 - При уточнении даты — явно запрещаем AI говорить о погоде.
+- При запросе погоды («какая там погода») — место ищется и в истории.
 """
 from __future__ import annotations
 
@@ -45,6 +46,7 @@ _FORECAST_KEYWORDS = [
     "поеду", "еду", "планирую", "собираюсь", "выезд", "поездка",
     "что посоветуешь", "как подготовиться", "на какую дату",
     "на рыбалку", "на рыбалке", "хочу на рыбалку",
+    "какая погода", "какая там погода", "погода",
 ]
 
 _NEAR_HOME_KEYWORDS = [
@@ -293,10 +295,28 @@ async def process_text(
                     resolved = await _resolve_location_profile(profile)
 
         if wants_forecast:
+            if resolved is None and history:
+                # Поиск места в истории (для «какая там погода»)
+                for msg in reversed(history):
+                    content = msg.get("content", "")
+                    if not content:
+                        continue
+                    candidates = _extract_location_candidates(content)
+                    for cand in candidates:
+                        if cand.lower() in _FAKE_PLACES:
+                            continue
+                        loc = await geocode(cand)
+                        if loc is not None:
+                            resolved = loc
+                            logger.info("Location for weather found in history: %s", loc.name)
+                            break
+                    if resolved is not None:
+                        break
+
             if resolved is None:
                 return scenario, _clarify_location_message(profile), {}
+
             if date_str is None:
-                # Уточняем дату — запрещаем AI говорить о погоде
                 date_question = (
                     f"Место понял: {resolved.name}. "
                     "А на какую дату планируете рыбалку? "
@@ -329,7 +349,6 @@ async def process_text(
             )
             logger.info("Weather data injected for %s on %s", resolved.name, date_str)
 
-            # Водоёмы рядом с расстоянием
             try:
                 waterbodies = await get_waterbodies_near(resolved.latitude, resolved.longitude)
             except Exception:

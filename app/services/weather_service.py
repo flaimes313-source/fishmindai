@@ -2,12 +2,15 @@
 Погодный сервис.
 - Геокодинг: Nominatim (OSM) основной + Open-Meteo fallback.
 - Прогноз: Open-Meteo.
-- Водоёмы рядом: Overpass API (OSM) с расстояниями.
+- Водоёмы рядом: Overpass API (OSM) с несколькими хостами (fallback),
+  расстояниями (Haversine), проверкой на HTML-ответ.
 - Кэш в памяти.
 - Универсально для любого города/деревни России (и СНГ).
 """
 from __future__ import annotations
 
+import asyncio
+import json as _json
 import logging
 import math
 import time
@@ -223,11 +226,12 @@ async def get_waterbodies_near(
 ) -> list[tuple[str, float]]:
     """
     Ищет водоёмы рядом с координатами через Overpass API (OSM).
+    Несколько хостов (fallback), короткий таймаут, проверка на HTML.
     Возвращает список (название, расстояние_км), до 10.
     """
     radius_m = radius_km * 1000
     query = f"""
-    [out:json][timeout:15];
+    [out:json][timeout:10];
     (
       node["natural"="water"](around:{radius_m},{lat},{lon});
       way["natural"="water"](around:{radius_m},{lat},{lon});
@@ -238,21 +242,38 @@ async def get_waterbodies_near(
     );
     out center tags 20;
     """
-    timeout = aiohttp.ClientTimeout(total=20)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        try:
-            async with session.post(
-                "https://overpass-api.de/api/interpreter",
-                data={"data": query},
-                headers={"User-Agent": "FishMindAI/1.0 (contact: admin@fishmind.ai)"},
-            ) as resp:
-                if resp.status != 200:
-                    logger.warning("Overpass HTTP %s", resp.status)
-                    return []
-                data = await resp.json()
-        except aiohttp.ClientError as e:
-            logger.warning("Overpass network error: %s", e)
-            return []
+    hosts = [
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+    ]
+    timeout = aiohttp.ClientTimeout(total=12)
+    data = None
+
+    for host in hosts:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            try:
+                async with session.post(
+                    host,
+                    data={"data": query},
+                    headers={"User-Agent": "FishMindAI/1.0 (contact: admin@fishmind.ai)"},
+                ) as resp:
+                    if resp.status != 200:
+                        logger.warning("Overpass %s HTTP %s", host, resp.status)
+                        continue
+                    text = await resp.text()
+                    if not text.lstrip().startswith("{"):
+                        logger.warning("Overpass %s returned non-JSON (overloaded)", host)
+                        continue
+                    data = _json.loads(text)
+                    break
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                logger.warning("Overpass %s error: %s", host, e)
+                continue
+
+    if not data:
+        logger.warning("Overpass: all hosts failed")
+        return []
 
     result: list[tuple[str, float]] = []
     seen: set[str] = set()
@@ -263,7 +284,6 @@ async def get_waterbodies_near(
             continue
         seen.add(name)
 
-        # Координаты: node → lat/lon, way/relation → center
         if "lat" in el and "lon" in el:
             wlat, wlon = float(el["lat"]), float(el["lon"])
         elif "center" in el:
@@ -274,7 +294,6 @@ async def get_waterbodies_near(
         dist_km = _haversine_km(lat, lon, wlat, wlon)
         result.append((name, round(dist_km, 1)))
 
-    # Сортируем по расстоянию
     result.sort(key=lambda x: x[1])
     result = result[:10]
     logger.info("Overpass found %d waterbodies near (%.4f, %.4f)", len(result), lat, lon)
