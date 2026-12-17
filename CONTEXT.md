@@ -938,3 +938,20 @@ ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS model VARCHAR(64);
   - `_parse_response_v2` — обрабатывает `content` как список или строку.
 
 **Файлы (полные):** `weather_service.py`, `orchestrator.py`, `adapter.py`.
+
+---
+
+## 🐛 Откат v2, история только по последнему сообщению, Overpass retry
+
+**Проблемы:**
+- GigaChat v2 → 403 (v2 недоступен для нашего ключа).
+- «Выг» из старой истории перебивал «Череповец».
+- Overpass таймаутил.
+
+**Решение:**
+- `adapter.py`: откат на **v1** (`/chat/completions`), v2 убран.
+- `orchestrator.py`: `_resolve_location_explicit` — поиск в истории **только в последнем сообщении пользователя** (`role == "user"`), не глубже.
+- `weather_service.py`: Overpass — **retry 2 попытки** на хост, пауза 1–2 сек, таймаут VK Maps 20 сек.
+- `orchestrator.py`: если Overpass вернул пусто — в промпт добавляется «НЕ выдумывай названия водоёмов».
+
+**Файлы (полные):** `app/services/ai/adapter.py`, `app/services/weather_service.py`, `app/services/ai/orchestrator.py`.

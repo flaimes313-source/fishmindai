@@ -1,7 +1,7 @@
 """
-Единый адаптер для GigaChat API.
+Единый адаптер для GigaChat API (v1).
 - OAuth2, кэш токена, SSL-сертификат Минцифры.
-- Текст: /chat/completions (v2 с web_search, fallback v1).
+- Текст: /chat/completions.
 - Фото: загрузка в /files → attachments.
 - Возвращает usage с моделью.
 """
@@ -150,74 +150,35 @@ class GigaChatAdapter:
     ) -> tuple[str, dict]:
         token = await self._get_token()
         model = model or settings.gigachat_model_text
-
-        # Пробуем v2 с web_search, fallback на v1
-        payload_v2 = {
+        payload = {
             "model": model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": False,
-            "function_call": "auto",
-            "functions": [{"name": "web_search"}],
         }
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        url_v2 = f"{settings.gigachat_api_url}/v2/chat/completions"
+        url = f"{settings.gigachat_api_url}/chat/completions"
         timeout = aiohttp.ClientTimeout(total=60)
-
         async with self._new_session(timeout) as session:
             try:
-                async with session.post(url_v2, headers=headers, json=payload_v2) as resp:
-                    if resp.status == 200:
-                        return await self._parse_response_v2(resp)
-                    logger.warning("GigaChat v2 failed: %s, fallback to v1", resp.status)
-            except aiohttp.ClientError:
-                logger.warning("GigaChat v2 network error, fallback to v1")
-
-            # Fallback v1
-            payload_v1 = {
-                "model": model,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": False,
-            }
-            url_v1 = f"{settings.gigachat_api_url}/chat/completions"
-            try:
-                async with session.post(url_v1, headers=headers, json=payload_v1) as resp:
+                async with session.post(url, headers=headers, json=payload) as resp:
                     if resp.status == 401:
                         logger.warning("GigaChat 401, refreshing token")
                         async with self._lock:
                             self._access_token = None
                         token = await self._get_token()
                         headers["Authorization"] = f"Bearer {token}"
-                        async with session.post(url_v1, headers=headers, json=payload_v1) as retry:
+                        async with session.post(url, headers=headers, json=payload) as retry:
                             return await self._parse_response(retry, model)
                     return await self._parse_response(resp, model)
             except aiohttp.ClientError as e:
                 logger.exception("GigaChat chat network error")
                 raise AIAdapterError(f"Chat network error: {e}") from e
-
-    async def _parse_response_v2(self, resp: aiohttp.ClientResponse) -> tuple[str, dict]:
-        data = await resp.json()
-        try:
-            # v2: choices[0].message.content может быть списком или строкой
-            msg = data["choices"][0]["message"]
-            content = msg.get("content")
-            if isinstance(content, list):
-                content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-            if not content:
-                content = msg.get("text", "")
-        except (KeyError, IndexError, TypeError) as e:
-            logger.error("GigaChat v2 parse error: %s; payload=%s", e, str(data)[:500])
-            raise AIAdapterError(f"Parse error: {e}") from e
-        usage = data.get("usage", {}) or {}
-        usage["model"] = data.get("model") or ""
-        return content.strip(), usage
 
     async def _parse_response(self, resp: aiohttp.ClientResponse, model: str) -> tuple[str, dict]:
         if resp.status != 200:
@@ -232,6 +193,7 @@ class GigaChatAdapter:
             raise AIAdapterError(f"Parse error: {e}") from e
         usage = data.get("usage", {}) or {}
         usage["model"] = data.get("model") or model
+        logger.debug("GigaChat OK: usage=%s", usage)
         return content.strip(), usage
 
     async def chat_with_image(

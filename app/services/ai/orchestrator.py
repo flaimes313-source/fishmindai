@@ -1,10 +1,10 @@
 """
 Оркестратор AI.
 - Универсально для любого региона/населённого пункта.
-- Водоёмы рядом — Overpass с расстоянием (км), кэш 24 ч.
+- Водоёмы рядом — Overpass с расстоянием (км), кэш 24ч.
+- Место ищется: текущий текст → последнее сообщение пользователя в истории → профиль.
+  Не глубже (чтобы старые «Выг»/«Карелия» не перебивали).
 - При уточнении даты — явно запрещаем AI говорить о погоде.
-- Место ищется в истории для любых запросов (если не в тексте).
-- Предлог «до» для «сколько км до Увильды».
 """
 from __future__ import annotations
 
@@ -205,19 +205,23 @@ async def _resolve_location_explicit(
                 return loc, True
         return None, True
 
-    if history and _is_continuation(text):
+    if history:
+        # Только последнее сообщение пользователя в истории
         for msg in reversed(history):
+            if msg.get("role") != "user":
+                continue
             content = msg.get("content", "")
             if not content:
-                continue
+                break
             candidates = _extract_location_candidates(content)
             for cand in candidates:
                 if cand.lower() in _FAKE_PLACES:
                     continue
                 loc = await geocode(cand)
                 if loc is not None:
-                    logger.info("Location found in history: %s", loc.name)
+                    logger.info("Location found in last user message: %s", loc.name)
                     return loc, True
+            break
 
     return None, False
 
@@ -295,24 +299,6 @@ async def process_text(
                 if wants_forecast:
                     resolved = await _resolve_location_profile(profile)
 
-        # Поиск места в истории для любых запросов (если не в тексте)
-        if resolved is None and history:
-            for msg in reversed(history):
-                content = msg.get("content", "")
-                if not content:
-                    continue
-                candidates = _extract_location_candidates(content)
-                for cand in candidates:
-                    if cand.lower() in _FAKE_PLACES:
-                        continue
-                    loc = await geocode(cand)
-                    if loc is not None:
-                        resolved = loc
-                        logger.info("Location found in history (any query): %s", loc.name)
-                        break
-                if resolved is not None:
-                    break
-
         if wants_forecast:
             if resolved is None:
                 return scenario, _clarify_location_message(profile), {}
@@ -364,8 +350,13 @@ async def process_text(
                     "Не выдумывай другие."
                 )
                 logger.info("Waterbodies injected: %d", len(waterbodies))
+            else:
+                system += (
+                    "\n\nВНИМАНИЕ: данные о водоёмах рядом получить не удалось. "
+                    "НЕ выдумывай названия водоёмов. Скажи пользователю, что не удалось "
+                    "получить список водоёмов, и предложи уточнить у местных."
+                )
         else:
-            # Если место найдено (например, «сколько км до Увильды»), даём его в промпт
             if resolved is not None:
                 system += (
                     f"\n\nПользователь спрашивает про место: {resolved.name} "

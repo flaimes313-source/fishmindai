@@ -2,8 +2,7 @@
 Погодный сервис.
 - Геокодинг: Nominatim (OSM) основной + Open-Meteo fallback.
 - Прогноз: Open-Meteo.
-- Водоёмы рядом: Overpass API (OSM) с несколькими хостами (fallback),
-  включая российский VK Maps (без лимитов), кэш 24 часа, расстояния (Haversine).
+- Водоёмы рядом: Overpass API (OSM) с retry, кэшем 24ч, расстояниями.
 - Универсально для любого города/деревни России (и СНГ).
 """
 from __future__ import annotations
@@ -54,7 +53,7 @@ class WeatherForecast:
 
 _CACHE: dict[str, tuple[float, object]] = {}
 _OVERPASS_CACHE: dict[str, tuple[float, list[tuple[str, float]]]] = {}
-_OVERPASS_TTL = 86400  # 24 часа
+_OVERPASS_TTL = 86400
 
 
 def _cache_get(key: str) -> Optional[object]:
@@ -241,8 +240,8 @@ async def get_waterbodies_near(
 ) -> list[tuple[str, float]]:
     """
     Ищет водоёмы рядом с координатами через Overpass API (OSM).
-    Кэш 24 часа. Несколько хостов (fallback), включая VK Maps (Россия, без лимитов).
-    Возвращает список (название, расстояние_км), до 10.
+    Кэш 24 часа. Retry (2 попытки) на каждый хост.
+    Хосты: VK Maps (Россия, без лимитов), overpass-api.de, private.coffee, kumi.systems.
     """
     cache_key = f"wb:{lat:.3f}:{lon:.3f}:{radius_km}"
     cached = _overpass_cache_get(cache_key)
@@ -263,34 +262,42 @@ async def get_waterbodies_near(
     out center tags 20;
     """
     hosts = [
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",  # VK Maps (Россия, без лимитов)
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
+        ("https://maps.mail.ru/osm/tools/overpass/api/interpreter", 20),
+        ("https://overpass-api.de/api/interpreter", 12),
+        ("https://overpass.private.coffee/api/interpreter", 12),
+        ("https://overpass.kumi.systems/api/interpreter", 12),
     ]
-    timeout = aiohttp.ClientTimeout(total=12)
     data = None
 
-    for host in hosts:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            try:
-                async with session.post(
-                    host,
-                    data={"data": query},
-                    headers={"User-Agent": "FishMindAI/1.0 (contact: admin@fishmind.ai)"},
-                ) as resp:
-                    if resp.status != 200:
-                        logger.warning("Overpass %s HTTP %s", host, resp.status)
-                        continue
-                    text = await resp.text()
-                    if not text.lstrip().startswith("{"):
-                        logger.warning("Overpass %s returned non-JSON (overloaded)", host)
-                        continue
-                    data = _json.loads(text)
-                    break
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                logger.warning("Overpass %s error: %s", host, e)
-                continue
+    for host, timeout_total in hosts:
+        for attempt in range(2):
+            timeout = aiohttp.ClientTimeout(total=timeout_total)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                try:
+                    async with session.post(
+                        host,
+                        data={"data": query},
+                        headers={"User-Agent": "FishMindAI/1.0 (contact: admin@fishmind.ai)"},
+                    ) as resp:
+                        if resp.status != 200:
+                            logger.warning("Overpass %s HTTP %s (attempt %d)", host, resp.status, attempt + 1)
+                            await asyncio.sleep(1 + attempt)
+                            continue
+                        text = await resp.text()
+                        if not text.lstrip().startswith("{"):
+                            logger.warning("Overpass %s non-JSON (attempt %d)", host, attempt + 1)
+                            await asyncio.sleep(1 + attempt)
+                            continue
+                        data = _json.loads(text)
+                        break
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    logger.warning("Overpass %s error: %s (attempt %d)", host, e, attempt + 1)
+                    await asyncio.sleep(1 + attempt)
+                    continue
+            if data:
+                break
+        if data:
+            break
 
     if not data:
         logger.warning("Overpass: all hosts failed")
