@@ -1,10 +1,10 @@
 """
 Оркестратор AI.
-- Универсально для любого региона/населённого пункта.
-- Водоёмы рядом — Overpass с расстоянием (км), кэш 24ч.
-- Место ищется: текущий текст → последнее сообщение пользователя в истории → профиль.
-  Не глубже (чтобы старые «Выг»/«Карелия» не перебивали).
-- При уточнении даты — явно запрещаем AI говорить о погоде.
+- Профиль (регион, любимые рыбы) НЕ подставляется как место.
+- «Хочу на рыбалку» без места → уточняем: где и кого, предложить дату для прогноза.
+- Место из текущего текста или последнего сообщения пользователя (не глубже).
+- Если место и дата есть → погода + водоёмы + расстояния.
+- Справочные вопросы — без даты.
 """
 from __future__ import annotations
 
@@ -50,12 +50,6 @@ _FORECAST_KEYWORDS = [
     "какая погода", "какая там погода", "погода",
 ]
 
-_NEAR_HOME_KEYWORDS = [
-    "недалеко от дома", "рядом с домом", "недалеко", "рядом",
-    "дома", "в своём регионе", "в своем регионе", "поблизости",
-    "около дома", "возле дома",
-]
-
 _REFERENCE_KEYWORDS = [
     "водится ли", "водится", "обитает", "ареал", "встречается",
     "какая рыба", "какие рыбы", "есть ли", "можно ли поймать",
@@ -86,21 +80,14 @@ _STOP_WORDS = {
     "озеро", "река", "реку", "пруд", "пруду", "канал", "залив",
     "дом", "дома", "город", "городе", "посёлок", "поселке", "деревня",
     "деревне", "село", "селе", "район", "область", "край", "регион",
-    "россия", "россии", "карелия", "карелии", "москва", "москве",
-    "питер", "питере", "спб", "санкт", "петербург", "петербургом",
-    "планирую", "собираюсь", "поеду", "еду", "хочу", "подскажи",
-    "посоветуй", "уверен", "наверное", "может", "кажется", "думаю",
+    "россия", "россии", "планирую", "собираюсь", "поеду", "еду", "хочу",
+    "подскажи", "посоветуй", "уверен", "наверное", "может", "кажется", "думаю",
 }
 
 
 def _is_reference_question(text: str) -> bool:
     low = text.lower()
     return any(kw in low for kw in _REFERENCE_KEYWORDS)
-
-
-def _asks_near_home(text: str) -> bool:
-    low = text.lower()
-    return any(kw in low for kw in _NEAR_HOME_KEYWORDS)
 
 
 def _wants_forecast(text: str) -> bool:
@@ -206,7 +193,6 @@ async def _resolve_location_explicit(
         return None, True
 
     if history:
-        # Только последнее сообщение пользователя в истории
         for msg in reversed(history):
             if msg.get("role") != "user":
                 continue
@@ -226,38 +212,25 @@ async def _resolve_location_explicit(
     return None, False
 
 
-async def _resolve_location_profile(profile: Optional[UserProfile]) -> Optional[GeoLocation]:
-    if profile and profile.region:
-        return await geocode(profile.region)
-    return None
-
-
 def _build_context(user: Optional[User], profile: Optional[UserProfile]) -> str:
+    """
+    Контекст профиля — минимальный, БЕЗ региона и любимых рыб.
+    (чтобы AI не навязывал их).
+    """
     if user is None:
         return ""
     parts = []
-    if profile:
-        if profile.region:
-            parts.append(f"Регион/город пользователя: {profile.region}.")
-        if profile.experience_level:
-            exp_map = {"novice": "новичок", "amateur": "любитель", "pro": "опытный"}
-            parts.append(f"Уровень опыта: {exp_map.get(profile.experience_level, profile.experience_level)}.")
-        if profile.favorite_fish:
-            parts.append(f"Любимые виды рыбы: {profile.favorite_fish}.")
-        if profile.preferred_methods:
-            parts.append(f"Предпочитаемые способы ловли: {profile.preferred_methods}.")
+    if profile and profile.experience_level:
+        exp_map = {"novice": "новичок", "amateur": "любитель", "pro": "опытный"}
+        parts.append(f"Уровень опыта: {exp_map.get(profile.experience_level, profile.experience_level)}.")
     return "\n".join(parts)
 
 
-def _clarify_location_message(profile: Optional[UserProfile]) -> str:
-    if profile and profile.region:
-        return (
-            f"Уточните, пожалуйста, где именно вы находитесь в регионе «{profile.region}» — "
-            "город, посёлок или конкретный водоём. Я подберу места и рекомендации рядом с вами."
-        )
+def _clarify_where_message() -> str:
     return (
-        "Уточните, пожалуйста, ваш город или населённый пункт — "
-        "я подберу водоёмы и рекомендации рядом с вами."
+        "Отлично! Где планируешь ловить и кого? "
+        "Напиши город/водоём и рыбу. "
+        "Если укажешь дату — сразу дам прогноз погоды и рекомендации."
     )
 
 
@@ -276,111 +249,91 @@ async def process_text(
 
     is_reference = _is_reference_question(text)
     wants_forecast = _wants_forecast(text)
-    near_home = _asks_near_home(text)
 
     if scenario == AIScenario.FISHING_EXPERT.value and not is_reference:
         date_str = _extract_date(text)
         explicit, has_explicit = await _resolve_location_explicit(text, history)
 
-        if near_home:
-            if explicit is None:
-                return scenario, _clarify_location_message(profile), {}
-            resolved = explicit
-        else:
-            if has_explicit:
-                if explicit is None:
-                    return scenario, (
-                        "Не удалось определить указанное место. "
-                        "Уточните, пожалуйста, город или населённый пункт."
-                    ), {}
-                resolved = explicit
-            else:
-                resolved = None
-                if wants_forecast:
-                    resolved = await _resolve_location_profile(profile)
+        if has_explicit and explicit is None:
+            return scenario, (
+                "Не удалось определить указанное место. "
+                "Уточни город или водоём — подберу рекомендации."
+            ), {}
 
-        if wants_forecast:
-            if resolved is None:
-                return scenario, _clarify_location_message(profile), {}
+        resolved = explicit  # профиль НЕ подставляем
 
-            if date_str is None:
-                date_question = (
-                    f"Место понял: {resolved.name}. "
-                    "А на какую дату планируете рыбалку? "
-                    "Напишите, например: «завтра», «в субботу» или «2026-12-15»."
-                )
-                system += (
-                    "\n\nВАЖНО: сейчас ты ТОЛЬКО уточняешь дату. "
-                    "НЕ говори о погоде, не пиши «нет данных о погоде», "
-                    "не давай рекомендаций по погоде. Просто задай вопрос о дате."
-                )
-                return scenario, date_question, {}
+        if resolved is None:
+            # Место не названо — уточняем (даже если профиль заполнен)
+            return scenario, _clarify_where_message(), {}
 
+        if date_str is None and wants_forecast:
+            system += (
+                "\n\nПользователь не указал дату. "
+                "НЕ выдумывай погоду. Скажи: «Если скажешь дату — дам прогноз погоды»."
+            )
+
+        if date_str:
             try:
                 fc = await get_forecast(location=resolved, date=date_str)
                 if fc is None:
-                    return (
-                        scenario,
-                        "Не удалось получить прогноз погоды для указанного места и даты. "
-                        "Попробуйте уточнить место или дату.",
-                        {},
+                    system += (
+                        "\n\nНе удалось получить прогноз погоды для указанного места и даты. "
+                        "Честно скажи об этом, не выдумывай."
                     )
+                else:
+                    system += (
+                        "\n\nАктуальные данные о погоде (Open-Meteo):\n"
+                        f"{format_forecast_for_ai(fc)}\n"
+                        "Используй эти данные. Не выдумывай другие погодные параметры."
+                    )
+                    logger.info("Weather data injected for %s on %s", resolved.name, date_str)
             except Exception:
                 logger.exception("Weather service error")
-                return scenario, "Погодный сервис временно недоступен. Попробуйте позже.", {}
+                system += "\n\nПогодный сервис временно недоступен. Сообщи пользователю."
 
+        # Водоёмы рядом
+        try:
+            waterbodies = await get_waterbodies_near(resolved.latitude, resolved.longitude)
+        except Exception:
+            logger.exception("Overpass error")
+            waterbodies = []
+        if waterbodies:
+            lines = [f"{name} — ~{dist} км" for name, dist in waterbodies]
             system += (
-                "\n\nАктуальные данные о погоде (Open-Meteo):\n"
-                f"{format_forecast_for_ai(fc)}\n"
-                "Используй эти данные. Не выдумывай другие погодные параметры."
+                f"\n\nПользователь спрашивает про место: {resolved.name} "
+                f"({resolved.admin1 or ''}, {resolved.country or ''}), "
+                f"координаты {resolved.latitude:.4f}, {resolved.longitude:.4f}.\n"
+                "Реальные водоёмы рядом (из OpenStreetMap, с расстоянием):\n"
+                + "\n".join(lines)
+                + "\nИспользуй ТОЛЬКО эти названия водоёмов и указывай расстояние. "
+                "Не выдумывай другие."
             )
-            logger.info("Weather data injected for %s on %s", resolved.name, date_str)
-
-            try:
-                waterbodies = await get_waterbodies_near(resolved.latitude, resolved.longitude)
-            except Exception:
-                logger.exception("Overpass error")
-                waterbodies = []
-            if waterbodies:
-                lines = [f"{name} — ~{dist} км" for name, dist in waterbodies]
-                system += (
-                    "\n\nРеальные водоёмы рядом с указанным местом (из OpenStreetMap, с расстоянием):\n"
-                    + "\n".join(lines)
-                    + "\nИспользуй ТОЛЬКО эти названия водоёмов и указывай расстояние от города. "
-                    "Не выдумывай другие."
-                )
-                logger.info("Waterbodies injected: %d", len(waterbodies))
-            else:
-                system += (
-                    "\n\nВНИМАНИЕ: данные о водоёмах рядом получить не удалось. "
-                    "НЕ выдумывай названия водоёмов. Скажи пользователю, что не удалось "
-                    "получить список водоёмов, и предложи уточнить у местных."
-                )
+            logger.info("Waterbodies injected: %d", len(waterbodies))
         else:
-            if resolved is not None:
-                system += (
-                    f"\n\nПользователь спрашивает про место: {resolved.name} "
-                    f"(координаты: {resolved.latitude:.4f}, {resolved.longitude:.4f}). "
-                    "Если нужны расстояния — используй эти координаты."
-                )
             system += (
-                "\n\nЭто справочный/общий вопрос о рыбалке. "
-                "Не требуй дату и не запрашивай прогноз погоды. "
-                "Отвечай по существу с учётом региона пользователя, если он известен. "
-                "НЕ используй тему из предыдущих сообщений — отвечай именно на текущий вопрос."
+                f"\n\nПользователь спрашивает про место: {resolved.name} "
+                f"({resolved.admin1 or ''}, {resolved.country or ''}). "
+                "Данные о водоёмах рядом получить не удалось — НЕ выдумывай названия, "
+                "скажи, что не удалось получить список, и предложи уточнить у местных."
             )
+
+        system += (
+            "\n\nДай рекомендации по водоёмам, способам ловли, снастям и тактике "
+            "для указанного места. Если знаешь короткие факты/отзывы о местах — упомяни "
+            "с пометкой «по отзывам»."
+        )
     elif is_reference:
         system += (
             "\n\nЭто справочный вопрос (ареал/наличие вида/повадки). "
             "Не требуй дату и не запрашивай прогноз погоды. "
-            "Отвечай фактами: если вид не водится в регионе пользователя — честно скажи об этом "
-            "и предложи альтернативы. Не выдумывай ареалы. "
+            "Отвечай фактами: если вид не водится в регионе — честно скажи и предложи альтернативы. "
             "НЕ используй тему из предыдущих сообщений — отвечай именно на текущий вопрос."
         )
     else:
         system += (
-            "\n\nНе требуй дату и не запрашивай прогноз погоды, если вопрос этого не предполагает. "
-            "НЕ используй тему из предыдущих сообщений — отвечай именно на текущий вопрос."
+            "\n\nЕсли вопрос не про рыбалку/рыб/снасти/водоёмы/природу/походы/лодки/моторы/"
+            "безопасность/первую помощь/жильё у водоёма — шуточно верни разговор к рыбалке. "
+            "Не требуй дату и не запрашивай прогноз погоды, если вопрос этого не предполагает."
         )
 
     messages: list[dict] = [{"role": "system", "content": system}]
